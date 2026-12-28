@@ -2,15 +2,33 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.1.0 (2026-12-28)
 
-- Clusters panel: the table of the clusters (segments, time, median duration, mean head pitch and roll, recordings; sorted by value), the UMAP map (colored by cluster, pitch, roll, duration or recording; highlighted clusters; click a point to open its segment; computed in the background if the run did not), the profile of a cluster (its most distinctive features, in z-scores), the share of the time of each recording in each cluster, and the transitions between clusters. *Its segments* and *Examples* send a cluster to the Segments panel.
-- Segments panel: the table of the segments (filtered by recording, cluster and duration; edge segments and outliers shown or not; sortable), *Previous* / *Next*; for the selected segment, its signals around it with the change points (pyqtgraph), its tilt on a 3D sphere and a map of the sphere (with the heading), its features with their percentile in the batch, and the 3D pose of the animal from a folder of pose files linked by the IMU counter (`dissect_gui.pose`); examples of a cluster side by side, clickable. Recordings and poses read in the background; recordings cached on disk as Parquet.
-- The example recording is laid out as the EBRAINS files (counter, no time column; read at 300 Hz), with its pose (`dissect_gui.data.example_pose_folder`).
-- Main window with the Pipeline, Segments and Clusters panels (placeholders), a project shared by the panels, the `dissect-gui` command, installation with uv, tests with pytest-qt.
-- Depends on `dissect` 0.3.0 (DISSeCT-imu-python).
-- The pipeline is that of `dissect` 0.3.0 (DISSeCT-imu-python): `dissect.recordings`, `dissect.batch` and `dissect.clustering` replace the interface's own copies.
-- Pipeline panel: files without a time column (sampling rate given: time from a counter or the row number), missing samples filled (*Fill gaps of up to*), recordings split at longer gaps (or rejected), gravitational acceleration from the quaternions, positions of the segments in the files (`row_start`, `row_end`, `counter_start`, `counter_end`), as in `dissect`.
-- Pipeline panel, for a batch of recordings: a folder searched recursively for files of a chosen type (CSV, text, Parquet, pickle); columns matched loosely (time, acceleration, angular velocity `g`/`w`, gravitational acceleration, optional quaternions `qw`/`quat_w`/`quaternion_w`...); each file checked (columns, values, regular time, sampling rate common to all, gravity in g; quaternions complete, of unit norm and agreeing with the gravitational acceleration). No attitude estimation: it is done beforehand. One segmentation model for all the recordings (z-scores and kernel bandwidth pooled over them); change point detection with the chunks of all the recordings in one pool of processes; the first and last segment of each recording marked `edge` and left out of the features and clusters. Features (the 6 heading features only when every recording has quaternions), clusters (the article's, through its mixture rebuilt in the space of the features computed, or a new mixture), UMAP map; runs in the background with a log and Stop; saves the results to a folder.
-- The example recording opens as a folder holding it with a time column (`dissect_gui.data.example_folder`).
-- Example data of DISSeCT-imu-python downloaded on demand from its release v0.3.0, checked by MD5 (`dissect_gui.data`); `DISSECT_DATA_DIR` to use a local copy.
+First release: the interface runs DISSeCT on a batch of recordings, and lets you browse their segments and explore their clusters, without writing code. It depends on `dissect` 0.3.0 (DISSeCT-imu-python, tag `v0.3.0`) and calls its functions (`dissect.recordings`, `dissect.batch`, `dissect.clustering`): it computes what the notebooks of DISSeCT-imu-python compute.
+
+### Pipeline panel
+
+- A folder of recordings searched recursively for files of a chosen type (CSV, text, Parquet, pickle), each one checked: columns matched loosely (time, acceleration, angular velocity `g`/`w`, gravitational acceleration or quaternions), values, a regular time, a sampling rate common to all, gravity in g, quaternions complete, of unit norm and agreeing with the gravitational acceleration. The rejected files are shown in red, with the reason. The attitude is estimated beforehand.
+- Files without a time column, such as those of the EBRAINS dataset of the article: the sampling rate is given, the time built from a counter or the row number. Missing samples filled (*Fill gaps of up to*), recordings split at longer gaps (or rejected), gravitational acceleration from the quaternions.
+- One segmentation model for all the recordings (z-scores and kernel bandwidth pooled over them); change point detection with the chunks of all the recordings in one pool of processes; the first and last segment of each recording marked `edge`, left out of the features and clusters.
+- Features (the 6 heading features when every recording has quaternions); clusters: the article's (its mixture rebuilt in the space of the features computed), a new mixture, or none; UMAP map.
+- Runs in the background, with a log, a progress bar and *Stop*. Saves the recordings checked, the segments (with their positions in the files: `row_start`, `row_end`, `counter_start`, `counter_end`), the features, the clusters and the settings (parameters, reading options, segmentation model, versions).
+- *Example recording*: the example recording of DISSeCT-imu-python, laid out as its EBRAINS file (a counter, no time column; read at 300 Hz), with its pose. The example data is downloaded once from DISSeCT-imu-python and checked by MD5 (`DISSECT_DATA_DIR` to use a local copy).
+
+### Segments panel
+
+- The segments in a table, sortable, filtered by recording, cluster and duration (edge segments and outliers shown or not); *Previous* / *Next*.
+- For the selected segment: its signals around it with the change points; its tilt on a 3D sphere and a map of the sphere, with the heading; its features with their percentile in the batch; the 3D pose of the animal from a folder of pose files linked by the IMU counter (such as `data/3D_pose/by_chunks/` of the EBRAINS dataset).
+- Examples of a cluster side by side; click one to select it.
+- Recordings and poses read in the background; recordings kept on disk as Parquet while the interface runs.
+
+### Clusters panel
+
+- The clusters in a table: segments, time, median duration, mean head pitch and roll, recordings.
+- The UMAP map, colored by cluster, head pitch or roll, duration or recording; the selected clusters highlighted; click a point to open its segment; computed in the background if the run did not.
+- The profile of a cluster (its most distinctive features, in z-scores), the share of the time of each recording in each cluster, and the transitions between clusters.
+- *Its segments* and *Examples* send a cluster to the Segments panel.
+
+### Installation and tests
+
+- `uv sync` then `uv run dissect-gui`; tests with pytest-qt (`uv run pytest`, offscreen).
