@@ -50,7 +50,7 @@ class MainWindow(QMainWindow):
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
 
-        for signal in (self.project.imu_changed, self.project.segments_changed,
+        for signal in (self.project.recordings_changed, self.project.segments_changed,
                        self.project.features_changed, self.project.clusters_changed):
             signal.connect(self.update_status)
         self.update_status()

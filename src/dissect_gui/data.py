@@ -96,3 +96,25 @@ def read(name, progress=None):
 def missing_size(names):
     """Bytes to download for these files."""
     return sum(FILES[n][1] for n in names if local_path(n) is None)
+
+
+def example_folder(progress=None):
+    """A folder holding the example recording, ready for the pipeline.
+
+    The example recording of DISSeCT-imu-python has no time column: it is
+    written once in the cache, with its time (300 Hz) added, as
+    `example/<EXAMPLE_RECORDING>.parquet`.
+    """
+    folder = cache_dir() / "example"
+    target = folder / f"{EXAMPLE_RECORDING}.parquet"
+    if not target.exists():
+        from dissect.data_loading import COL_ACC, COL_ACC_G, COL_GYR, COL_QUAT, SR
+
+        imu = read("example_imu", progress)
+        table = imu[COL_ACC + COL_GYR + COL_ACC_G + COL_QUAT].reset_index(drop=True)
+        table.insert(0, "time", table.index / SR)
+        folder.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix(".part")
+        table.to_parquet(part)
+        part.replace(target)
+    return folder

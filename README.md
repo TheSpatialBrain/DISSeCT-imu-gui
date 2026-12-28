@@ -11,7 +11,7 @@ The interface is built in stages:
 | Stage | Panel | Status |
 |---|---|---|
 | 1 | Main window, project, installation | done |
-| 2 | **Pipeline**: open a recording (or the example data), run the segmentation, the features and the cluster assignment, save the results | done |
+| 2 | **Pipeline**: a folder of recordings (or the example data), checked, segmented with one model, features, clusters, results saved | done |
 | 3 | **Segments**: the signals with the segment boundaries, the list of segments, the features and cluster of the selected one | to do |
 | 4 | **Clusters**: the UMAP map of the segments by cluster; click a point to see its segment | to do |
 
@@ -37,17 +37,36 @@ uv run dissect-gui
 
 ## The Pipeline panel
 
-1. **Recording.** *Open a file...* reads a Parquet or CSV file with one row per sample. It needs either the preprocessed columns of DISSeCT (`ax_G`…, `ax_R`…, `gx`…, `qx`…`qw`, as in its example data), or only the accelerometer (`ax`, `ay`, `az`, in g) and the gyroscope (`gx`, `gy`, `gz`, in degrees/s, aligned to the head frame, offsets removed). In the second case, the attitude is estimated first, with the EKF of IMU-analysis, as in notebook 00. *Example recording* opens the example recording of DISSeCT-imu-python (39 min), downloaded the first time (62 MB).
-2. **Segmentation.** Kernel change point detection, with the parameters of notebook 01 (penalty 14, segments of at least 10 samples, chunks of 18,000 samples, bandwidth estimated). For the example recording, the segmentation of the article can be used instead.
-3. **Features.** The 198 kinematic and 42 time-frequency features of each segment (notebook 02).
+The panel runs DISSeCT on a batch of recordings: all the files of a folder, segmented with one model and clustered together.
+
+1. **Recordings.** Choose the type of the files (CSV, text, Parquet or pickle), then *Choose a folder...*: the folder and its subfolders are searched for files of that type, and each one is checked. The table lists them, with the problem of each rejected file in red. *Example recording* opens the example recording of DISSeCT-imu-python (39 min), downloaded the first time (62 MB).
+
+   Each file is a table with one row per sample and these columns:
+
+   | Columns | Content | Accepted names |
+   | --- | --- | --- |
+   | time | time, in s (mandatory) | `time`, `t`, `timestamp` |
+   | `ax`, `ay`, `az` | acceleration, in g | |
+   | `gx`, `gy`, `gz` | angular velocity, in degrees/s | `wx`, `wy`, `wz` |
+   | `aGx`, `aGy`, `aGz` | gravitational acceleration, in g | `ax_G`, `ay_G`, `az_G` |
+   | `qw`, `qx`, `qy`, `qz` | attitude quaternions (optional) | |
+
+   Names are matched loosely: upper or lower case, with or without `_`, `-` or `.` anywhere (`aG_x`, `AG-X`, `a_g_x` all work). Other columns are ignored. The attitude (gravitational acceleration, quaternions) must be estimated beforehand, with the calibration of your sensor: the interface does not estimate it. The residual acceleration is computed as acceleration minus gravitational acceleration.
+
+   A file is rejected if it cannot be read, lacks a column, has missing or non-numeric values, has a time that does not always increase or has a gap (a step longer than 1.5 sampling periods), has a gravitational acceleration far from 1 g, or has fewer than 3 minimal segments. The sampling rate is taken from the time; a file whose rate is more than 1% away from the others' is rejected. A pickle must hold a DataFrame, a dict of columns or a structured array; reading a pickle can run code stored in it, so open only your own.
+
+2. **Segmentation.** Kernel change point detection, with the parameters of notebook 01 (penalty 14, segments of at least 10 samples, chunks of 18,000 samples). One model segments all the recordings: the z-scores of the gravitational acceleration and angular velocity, and the bandwidth of the kernel (gamma, median heuristic on 10,000 samples drawn over all the recordings), are computed once over all the accepted recordings, as the article computed them once for all its data. On the example recording alone, this gives the article's gamma exactly. The first and last segments of each recording are cut by its limits, not by a change of behavior: they are kept in the table of segments, marked `edge`, but get no features and no cluster.
+3. **Features.** The 198 kinematic and 42 time-frequency features of each segment (notebook 02). The 6 heading features (`azimuth_dispersion`, `azimuth_mux`, `azimuth_muy`, `azimuth_muz`, `azimuth3d_angle`, `azimuth3d_speed`) need the quaternions: they are computed only if every accepted recording has them, so that all the segments have the same features. The other 192 kinematic features need only the gravitational acceleration (the vertical angular velocity in the Earth frame is the angular velocity projected on the direction of gravity, equal to the one obtained with the quaternions).
 4. **Clusters.**
-   - *Clusters of the article* (default): the segments are put in the 48 clusters of the article. Its mixture is rebuilt from its summary table, and the segments are placed with its z-scores and PCA. Outliers are judged against the article's segments. This needs both groups of features, and downloads the article's features once (107 MB).
-   - *A new mixture* fitted on the segments of this recording, with the number of clusters of your choice. One recording has a few thousand segments: too few for 48 clusters in 30 dimensions to be reliable.
-   - Optionally, the UMAP map of the segments (about a minute), for the Clusters panel.
+   - *Clusters of the article* (default): the segments are put in the 48 clusters of the article. Its mixture is rebuilt from its summary table, in the space of the features computed (240, or 234 without the heading), and the segments are placed with its z-scores and PCA. Outliers are judged against the article's segments. This needs both groups of features, and downloads the article's features once (107 MB).
+   - *A new mixture* fitted on all the segments of the batch, with the number of clusters of your choice. One recording has a few thousand segments: too few for 48 clusters in 30 dimensions to be reliable, a batch of recordings may be enough.
+   - Optionally, the UMAP map of the segments (about a minute per 3,000 segments), for the Clusters panel.
 
-*Run* runs the steps in the background: the log shows them as they go, and *Stop* stops after the current step. *Save the results...* writes, in a folder of your choice, `segments.parquet` (start and end of each segment), `features.parquet`, `clusters.parquet` (laid out as the article's summary table) and `settings.json` (the parameters, and the versions of the software).
+*Run* runs the steps in the background: the log shows them as they go, and *Stop* stops after the current step. *Save the results...* writes, in a folder of your choice, `recordings.parquet` (the files and their checks), `segments.parquet` (recording, start and end of each segment, `edge`), `features.parquet`, `clusters.parquet` (laid out as the article's summary table) and `settings.json` (the parameters, the segmentation model, and the versions of the software). Segments are named as in the article, `<recording>-<start>-<end>`, the recording being the path of its file in the folder, without extension.
 
-On the example recording, with the segmentation of the article, 99.1% of the segments land in their cluster of the article. Most of the difference comes from the rebuilt mixture itself, which gives 99.2% on the article's own features, and a little from the gyroscope zero crossings, which DISSeCT-imu-python now counts in both directions (see its README).
+**Parallel processing.** The change point detection is the long step. As in DISSeCT, each recording is cut into chunks processed in parallel; here the chunks of all the recordings share one pool of processes, so all the cores are busy whether the batch has one long recording or many short ones. Running several recordings at once, each with its own parallel chunks, would only make them compete for the same cores. The features are then computed one recording per process. *Processes* sets the number of cores used (all by default).
+
+**Agreement with the article.** On the example recording, the segments whose boundaries are also the article's land in their article cluster 99.2% of the time with the 240 features, 98.5% with the 234 (without the heading). The rebuilt mixture itself accounts for most of the difference: on the article's own features, it gives back 99.2% of the clusters with 240 features, 98.3% with 234.
 
 **Where the example data is kept.** In the cache folder of the interface (`~/.cache/dissect-gui/data` on Linux, `%LOCALAPPDATA%\dissect-gui\data` on Windows). If you have a clone of DISSeCT-imu-python, set the environment variable `DISSECT_DATA_DIR` to its `data` folder to use those files instead.
 
