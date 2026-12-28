@@ -75,7 +75,22 @@ class MainWindow(QMainWindow):
 
 
 def main(argv=None):
-    """Start the interface; return its exit code."""
+    """Start the interface; return its exit code.
+
+    `--version`: print the versions and exit; `--self-test`: check the
+    pipeline and the window without opening it (see dissect_gui.selftest).
+    """
+    import multiprocessing
+
+    multiprocessing.freeze_support()  # the processes of the pool, in a bundled interface
+    args = sys.argv[1:] if argv is None else list(argv)[1:]
+    if "--version" in args:
+        print(", ".join(f"{k} {v}" for k, v in versions().items()))
+        return 0
+    if "--self-test" in args:
+        from dissect_gui import selftest
+
+        return selftest.main()
     app = QApplication.instance() or QApplication(sys.argv if argv is None else argv)
     app.setApplicationName(APP_NAME)
     window = MainWindow()

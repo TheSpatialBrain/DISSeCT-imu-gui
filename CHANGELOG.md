@@ -2,6 +2,11 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Executables for Windows, macOS (Apple silicon and Intel) and Linux, built with PyInstaller (`packaging/`) by a GitHub Actions workflow and attached to each release.
+- `dissect-gui --version` and `dissect-gui --self-test` (the pipeline on two synthetic recordings, in 2 processes, with the clusters, the UMAP map and the window offscreen).
+
 ## 0.1.0 (2026-12-28)
 
 First release: the interface runs DISSeCT on a batch of recordings, and lets you browse their segments and explore their clusters, without writing code. It depends on `dissect` 0.3.0 (DISSeCT-imu-python, tag `v0.3.0`) and calls its functions (`dissect.recordings`, `dissect.batch`, `dissect.clustering`): it computes what the notebooks of DISSeCT-imu-python compute.

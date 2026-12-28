@@ -168,3 +168,6 @@ data/*
 !data/example_pose.parquet
 !data/features.parquet
 !data/summary_table.parquet
+
+# The PyInstaller spec of the executables (packaging/)
+!packaging/dissect-gui.spec

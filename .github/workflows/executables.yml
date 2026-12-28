@@ -1,0 +1,103 @@
+# The executables of the interface, built with PyInstaller (packaging/) on
+# Linux, Windows and macOS, each one checked with --self-test.
+# - On a published release: the archives are attached to it.
+# - On a pull request touching the code, the packaging or the dependencies,
+#   and on demand (Actions > Executables > Run workflow): kept as artifacts
+#   of the run for 7 days.
+name: Executables
+
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "src/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/executables.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write  # to attach the archives to a release
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04   # glibc 2.35: runs on Ubuntu 22.04, Debian 12 and later
+            system: linux-x86_64
+          - os: windows-latest
+            system: windows-x86_64
+          - os: macos-14       # Apple silicon
+            system: macos-arm64
+          - os: macos-13       # Intel
+            system: macos-x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: System libraries of Qt (Linux), bundled with the interface
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libegl1
+
+      - name: Install the interface and PyInstaller
+        run: uv sync --group packaging --frozen
+
+      - name: Build
+        run: uv run pyinstaller --noconfirm packaging/dissect-gui.spec
+
+      - name: Check the executable (--version, --self-test)
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          case "$RUNNER_OS" in
+            macOS) exe=dist/DISSeCT.app/Contents/MacOS/dissect-gui ;;
+            Windows) exe=dist/DISSeCT/dissect-gui.exe ;;
+            *) exe=dist/DISSeCT/dissect-gui ;;
+          esac
+          "$exe" --version
+          "$exe" --self-test
+
+      - name: Archive
+        id: archive
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = release ]; then
+            version="${{ github.event.release.tag_name }}"
+          elif [ "${{ github.event_name }}" = pull_request ]; then
+            version="pr${{ github.event.pull_request.number }}"
+          else
+            version="${GITHUB_SHA::7}"
+          fi
+          name="DISSeCT-${version}-${{ matrix.system }}"
+          case "$RUNNER_OS" in
+            macOS) ditto -c -k --keepParent dist/DISSeCT.app "$name.zip"; file="$name.zip" ;;
+            Windows) 7z a -tzip -bso0 "$name.zip" ./dist/DISSeCT; file="$name.zip" ;;
+            *) tar -czf "$name.tar.gz" -C dist DISSeCT; file="$name.tar.gz" ;;
+          esac
+          ls -l "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.system }}
+          path: ${{ steps.archive.outputs.file }}
+          retention-days: 7
+          compression-level: 0  # already compressed
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.archive.outputs.file }}" --clobber
