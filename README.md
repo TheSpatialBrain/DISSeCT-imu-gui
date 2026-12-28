@@ -13,7 +13,7 @@ The interface is built in stages:
 | 1 | Main window, project, installation | done |
 | 2 | **Pipeline**: a folder of recordings (or the example data), checked, segmented with one model, features, clusters, results saved | done |
 | 3 | **Segments**: the table of the segments, filtered; the signals, tilt, features and 3D pose of the selected one; examples of a cluster | done |
-| 4 | **Clusters**: the UMAP map of the segments by cluster; click a point to see its segment | to do |
+| 4 | **Clusters**: the table of the clusters; the UMAP map (click a point to see its segment), the profile of a cluster, the time of each recording in each cluster, the transitions between clusters | done |
 
 ## Installation
 
@@ -85,6 +85,15 @@ The segments of the last run of the Pipeline panel. On the left, their table: re
 The recordings are read in the background the first time a segment of theirs is shown; the last three are kept in memory, and all of them in a temporary folder (as Parquet), faster to read again.
 
 **The example recording** is laid out as the files of the EBRAINS dataset (the file `20211222_AM-RF011-00.csv`): a counter and no time column. *Example recording* sets the sampling rate (300 Hz) itself; its 34 lost samples are filled.
+
+## The Clusters panel
+
+The clusters of the last run of the Pipeline panel (outliers as cluster -1). On the left, their table, sortable: segments, share and minutes of the time, median duration, mean head pitch and roll (of the mean direction of gravity of the segments) and the number of recordings they appear in. Select a cluster to highlight it; *Its segments* and *Examples* show it in the Segments panel. On the right:
+
+- **Map**: the UMAP map of the segments, colored by cluster, mean head pitch or roll, duration or recording; the selected clusters highlighted. Hover over a point to see its segment, click it to open it in the Segments panel. If the run did not compute the map, *Compute the UMAP map* does, in the background (about a minute per 3,000 segments); it is then saved with the clusters.
+- **Profile**: the features that set the selected cluster apart: their mean over its segments, in standard deviations of all the segments (z-score), the largest ones first (red: higher than the others, blue: lower).
+- **By recording**: the share of the time of each recording spent in each cluster.
+- **Transitions**: the probability that a segment of a cluster is followed by one of another cluster, within the recordings (outliers and edges interrupt the sequences).
 
 ## Updating
 

@@ -402,6 +402,28 @@ class SegmentsPanel(QWidget):
             self.view.selectRow(row)
             self.view.scrollTo(self.model.index(row, 0))
 
+    def show_cluster(self, cluster, examples=False):
+        """Show the segments of a cluster (filter of the table) or examples of it."""
+        if examples:
+            index = self.example_cluster.findText(str(cluster))
+            if index < 0:
+                return
+            self.example_ids = []
+            self.example_cluster.blockSignals(True)
+            self.example_cluster.setCurrentIndex(index)
+            self.example_cluster.blockSignals(False)
+            if self.tabs.currentIndex() == 4:
+                self.show_examples()
+            else:
+                self.tabs.setCurrentIndex(4)  # draws the examples
+            return
+        index = self.cluster_filter.findText(str(cluster))
+        if index >= 0:
+            self.recording_filter.setCurrentIndex(0)
+            self.cluster_filter.setCurrentIndex(index)
+            if self.model.rowCount():
+                self.view.selectRow(0)
+
     def _row_changed(self, current, previous):
         if current.isValid():
             self._load_segment(self.model.table.window_id.iat[current.row()])
