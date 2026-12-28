@@ -1,16 +1,19 @@
-"""Pipeline panel: open a recording, run the pipeline, save the results."""
+"""Pipeline panel: choose a folder of recordings, run the pipeline, save the results."""
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPlainTextEdit,
     QProgressBar,
@@ -19,18 +22,34 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from dissect_gui import data, pipeline, worker
+from dissect_gui import recordings as rec
 
 MB = 1024 * 1024
+FILE_TYPE_LABELS = {
+    "csv": "CSV (.csv)",
+    "txt": "Text (.txt, .tsv, .dat)",
+    "parquet": "Parquet (.parquet)",
+    "pickle": "Pickle (.pkl, .pickle)",
+}
+COLUMNS_HELP = (
+    "Each file: one row per sample, with a time column in seconds (time, t or timestamp), "
+    "the acceleration ax, ay, az (g), the angular velocity gx, gy, gz or wx, wy, wz "
+    "(degrees/s) and the gravitational acceleration aGx, aGy, aGz or ax_G... (g); "
+    "quaternions qw, qx, qy, qz optional. Upper or lower case, with or without _ or -. "
+    "The attitude must be estimated beforehand."
+)
 
 
 class PipelinePanel(QWidget):
-    """Open a recording (or the example data), run the segmentation, the
-    features and the clustering, and save the results."""
+    """Choose a folder of recordings (or the example data), segment them all
+    with one model, compute the features and the clusters, save the results."""
 
     title = "Pipeline"
     finished = Signal(bool)  # emitted when a run or a loading ends (True: success)
@@ -39,14 +58,12 @@ class PipelinePanel(QWidget):
         super().__init__(parent)
         self.project = project
         self.thread = self.worker = None
-        self.article_model = None  # loaded once, the first time it is needed
-        self.raw = None            # the recording as read, before the attitude (if estimated)
-        self.is_example = False
+        self.article_models = {}  # the article's clustering, per set of features, built once
         self.last_settings = None
 
         controls = QWidget()
         column = QVBoxLayout(controls)
-        column.addWidget(self._recording_box())
+        column.addWidget(self._recordings_box())
         column.addWidget(self._segmentation_box())
         column.addWidget(self._features_box())
         column.addWidget(self._clusters_box())
@@ -56,98 +73,114 @@ class PipelinePanel(QWidget):
         scroll.setWidget(controls)
         scroll.setWidgetResizable(True)
 
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Recording", "Samples", "Minutes", "Hz",
+                                              "Quaternions", "Problem"])
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 1)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setPlaceholderText("The steps of the pipeline are reported here.")
+        right = QSplitter(Qt.Orientation.Vertical)
+        table_side = QWidget()
+        table_layout = QVBoxLayout(table_side)
+        table_layout.addWidget(QLabel("<b>Recordings</b>"))
+        table_layout.addWidget(self.table)
         log_side = QWidget()
         log_layout = QVBoxLayout(log_side)
         log_layout.addWidget(QLabel("<b>Log</b>"))
         log_layout.addWidget(self.progress)
         log_layout.addWidget(self.log_view)
+        right.addWidget(table_side)
+        right.addWidget(log_side)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(scroll)
-        splitter.addWidget(log_side)
+        splitter.addWidget(right)
         splitter.setSizes([520, 680])
         layout = QVBoxLayout(self)
         layout.addWidget(splitter)
 
-        project.imu_changed.connect(self.update_state)
-        self.update_state()
+        project.recordings_changed.connect(self.show_recordings)
+        project.segments_changed.connect(self.update_state)
+        self.show_recordings()
 
     # Building the panel ----
 
-    def _recording_box(self):
-        box = QGroupBox("1. Recording")
-        self.open_button = QPushButton("Open a file...")
-        self.open_button.clicked.connect(self.choose_file)
+    def _recordings_box(self):
+        box = QGroupBox("1. Recordings")
+        self.file_type = QComboBox()
+        for key, label in FILE_TYPE_LABELS.items():
+            self.file_type.addItem(label, key)
+        self.file_type.setToolTip("The folder and its subfolders are searched for files of this "
+                                  "type. A pickle can run code when it is read: open only your "
+                                  "own files.")
+        self.folder_button = QPushButton("Choose a folder...")
+        self.folder_button.clicked.connect(self.choose_folder)
         self.example_button = QPushButton("Example recording")
         self.example_button.setToolTip("The example recording of DISSeCT-imu-python "
                                        "(39 min at 300 Hz), downloaded the first time.")
         self.example_button.clicked.connect(self.open_example)
         buttons = QHBoxLayout()
-        buttons.addWidget(self.open_button)
+        buttons.addWidget(self.folder_button)
         buttons.addWidget(self.example_button)
-        self.recording_label = QLabel()
-        self.recording_label.setWordWrap(True)
-        self.sr = QDoubleSpinBox(decimals=1, minimum=1, maximum=100000, value=300.0, suffix=" Hz")
-        self.attitude = QCheckBox("Estimate the attitude (EKF of IMU-analysis, as in notebook 00)")
-        self.attitude.setToolTip("For a recording with only the accelerometer (ax, ay, az, in g) "
-                                 "and the gyroscope (gx, gy, gz, in degrees/s), aligned to the "
-                                 "head frame, offsets removed.")
+        self.recordings_label = QLabel()
+        self.recordings_label.setWordWrap(True)
+        help_label = QLabel(f"<small>{COLUMNS_HELP}</small>")
+        help_label.setWordWrap(True)
         form = QFormLayout(box)
+        form.addRow("Files", self.file_type)
         form.addRow(buttons)
-        form.addRow(self.recording_label)
-        form.addRow("Sampling rate", self.sr)
-        form.addRow(self.attitude)
+        form.addRow(self.recordings_label)
+        form.addRow(help_label)
         return box
 
     def _segmentation_box(self):
         box = QGroupBox("2. Segmentation")
-        self.detect = QRadioButton("Detect the change points (kernel change point detection)")
-        self.detect.setChecked(True)
-        self.article_segments = QRadioButton("Segmentation of the article (example recording only)")
-        group = QButtonGroup(box)
-        group.addButton(self.detect)
-        group.addButton(self.article_segments)
         p = pipeline.SEGMENTATION
         self.pen = QDoubleSpinBox(decimals=2, minimum=0.01, maximum=1e6, value=p["pen"])
         self.pen.setToolTip("The larger, the fewer change points.")
         self.min_size = QSpinBox(minimum=2, maximum=100000, value=p["min_size"], suffix=" samples")
         self.chunk = QSpinBox(minimum=100, maximum=10_000_000, value=p["n_points_chunk"],
                               singleStep=1000, suffix=" samples")
-        self.chunk.setToolTip("The recording is processed in chunks of this length.")
-        self.auto_gamma = QCheckBox("estimate (median heuristic)")
-        self.auto_gamma.setChecked(True)
-        self.gamma = QDoubleSpinBox(decimals=6, minimum=1e-6, maximum=1e6, value=0.119209)
-        self.gamma.setEnabled(False)
-        self.auto_gamma.toggled.connect(lambda on: self.gamma.setEnabled(not on))
-        gamma_row = QHBoxLayout()
-        gamma_row.addWidget(self.gamma)
-        gamma_row.addWidget(self.auto_gamma)
+        self.chunk.setToolTip("Each recording is cut in chunks of this length, processed in "
+                              "parallel; the end of a chunk is not a change point.")
+        self.n_jobs = QSpinBox(minimum=1, maximum=pipeline.n_cores(), value=pipeline.n_cores(),
+                               suffix=f" of {pipeline.n_cores()}")
+        self.n_jobs.setToolTip("Processes used for the change points (chunks of all the "
+                               "recordings) and the features (one recording per process).")
+        note = QLabel("<small>Kernel change point detection (Gaussian kernel). The z-scores and "
+                      "the kernel bandwidth are computed once over all the accepted recordings, "
+                      "and the same model segments each of them. The first and last segments of "
+                      "a recording, cut by its limits, are discarded.</small>")
+        note.setWordWrap(True)
         form = QFormLayout(box)
-        form.addRow(self.detect)
+        form.addRow(note)
         form.addRow("Penalty", self.pen)
         form.addRow("Minimum segment", self.min_size)
         form.addRow("Chunks of", self.chunk)
-        form.addRow("Kernel bandwidth (gamma)", gamma_row)
-        form.addRow(self.article_segments)
-        for widget in (self.pen, self.min_size, self.chunk, self.auto_gamma):
-            self.detect.toggled.connect(widget.setEnabled)
-        self.detect.toggled.connect(lambda on: self.gamma.setEnabled(on and not self.auto_gamma.isChecked()))
+        form.addRow("Processes", self.n_jobs)
         return box
 
     def _features_box(self):
         box = QGroupBox("3. Features")
-        self.kinematic = QCheckBox("Kinematic features (198)")
+        self.kinematic = QCheckBox("Kinematic features (198, or 192 without the heading)")
         self.kinematic.setChecked(True)
         self.time_frequency = QCheckBox("Time-frequency features (42, wavelet transform of the article)")
         self.time_frequency.setChecked(True)
+        self.quaternions = QCheckBox("Heading features from the quaternions (6)")
+        self.quaternions.setChecked(True)
+        self.quaternions.setToolTip("Only if every accepted recording has quaternions; otherwise "
+                                    "all the recordings get the 192 kinematic features that need "
+                                    "only the gravitational acceleration.")
+        self.kinematic.toggled.connect(lambda on: self.update_state())
         layout = QVBoxLayout(box)
         layout.addWidget(self.kinematic)
+        layout.addWidget(self.quaternions)
         layout.addWidget(self.time_frequency)
         return box
 
@@ -155,9 +188,10 @@ class PipelinePanel(QWidget):
         box = QGroupBox("4. Clusters")
         self.article_clusters = QRadioButton("Clusters of the article")
         self.article_clusters.setChecked(True)
-        self.article_clusters.setToolTip("Its mixture, rebuilt from its summary table; needs both "
-                                         "groups of features and downloads its features once.")
-        self.new_clusters = QRadioButton("A new mixture, fitted on this recording:")
+        self.article_clusters.setToolTip("Its mixture, rebuilt from its summary table in the space "
+                                         "of the features computed; needs both groups of features "
+                                         "and downloads the article's features once.")
+        self.new_clusters = QRadioButton("A new mixture, fitted on all the segments:")
         self.n_clusters = QSpinBox(minimum=2, maximum=200, value=48, suffix=" clusters")
         self.n_clusters.setEnabled(False)
         self.new_clusters.toggled.connect(self.n_clusters.setEnabled)
@@ -169,7 +203,7 @@ class PipelinePanel(QWidget):
         new_row.addWidget(self.new_clusters)
         new_row.addWidget(self.n_clusters)
         new_row.addStretch()
-        self.umap = QCheckBox("UMAP map of the segments (about a minute)")
+        self.umap = QCheckBox("UMAP map of the segments (about a minute per 3000 segments)")
         self.umap.setChecked(True)
         self.no_clusters.toggled.connect(lambda on: self.umap.setEnabled(not on))
         self.download_label = QLabel()
@@ -198,36 +232,60 @@ class PipelinePanel(QWidget):
 
     # State ----
 
-    def update_state(self):
-        imu = self.raw  # the recording as read: decides whether the attitude is estimated
-        running = self.thread is not None and self.thread.isRunning()
-        if imu is None or self.project.imu is None:
-            self.recording_label.setText("No recording.")
-            state = None
+    def show_recordings(self):
+        """Fill the table of recordings and the summary line."""
+        table = self.project.recordings
+        self.table.setRowCount(0 if table is None else len(table))
+        if table is None:
+            self.recordings_label.setText("No recordings.")
         else:
-            state, missing = pipeline.recording_state(imu)
-            text = (f"<b>{self.project.source}</b>: {len(imu):,} samples, "
-                    f"{len(imu) / self.sr.value() / 60:.1f} min. ")
-            if state == "ready":
-                text += "Preprocessed (attitude included)."
-            elif state == "raw":
-                text += "Raw accelerometer and gyroscope: the attitude will be estimated."
+            red = QColor("#c0392b")
+            for i, row in enumerate(table.itertuples()):
+                cells = [row.recording, f"{row.samples:,}",
+                         "" if row.duration_s != row.duration_s else f"{row.duration_s / 60:.1f}",
+                         "" if row.sr != row.sr else f"{row.sr:.4g}",
+                         "yes" if row.quaternions else "no", row.problem]
+                for j, text in enumerate(cells):
+                    item = QTableWidgetItem(text)
+                    if not row.ok:
+                        item.setForeground(red)
+                    if j == 5:
+                        item.setToolTip(text)
+                    self.table.setItem(i, j, item)
+            self.table.resizeColumnsToContents()
+            ok = self.project.accepted()
+            text = f"<b>{self.project.folder}</b>: {len(table)} files, {len(ok)} accepted"
+            if len(ok):
+                text += (f", {ok.duration_s.sum() / 60:.1f} min at {self.project.sr:g} Hz"
+                         f"; quaternions in {int(ok.quaternions.sum())} of {len(ok)}.")
             else:
-                text += "<font color='red'>Missing columns: " + ", ".join(missing) + "</font>"
-            self.recording_label.setText(text)
-        self.attitude.setChecked(state == "raw")
-        self.attitude.setEnabled(False)
-        self.article_segments.setEnabled(self.is_example)
-        if not self.is_example and self.article_segments.isChecked():
-            self.detect.setChecked(True)
-        size = data.missing_size(["features", "summary_table"]) if self.article_model is None else 0
-        self.download_label.setText(f"<i>Downloads the article's features once ({size / MB:.0f} MB).</i>"
-                                    if size else "")
-        for widget in (self.open_button, self.example_button):
+                text += "."
+            if len(ok) < len(table):
+                text += " <font color='#c0392b'>Rejected files are shown in red.</font>"
+            self.recordings_label.setText(text)
+        self.update_state()
+
+    def all_quaternions(self):
+        ok = self.project.accepted()
+        return ok is not None and len(ok) > 0 and bool(ok.quaternions.all())
+
+    def update_state(self):
+        running = self.thread is not None and self.thread.isRunning()
+        ok = self.project.accepted()
+        ready = ok is not None and len(ok) > 0
+        self.quaternions.setEnabled(self.kinematic.isChecked() and self.all_quaternions())
+        self.quaternions.setText("Heading features from the quaternions (6)" + (
+            "" if not ready or self.all_quaternions() else
+            ": not every recording has quaternions"))
+        size = (data.missing_size(["features", "summary_table"])
+                if not self.article_models else 0)
+        self.download_label.setText(f"<i>Downloads the article's features once "
+                                    f"({size / MB:.0f} MB).</i>" if size else "")
+        for widget in (self.folder_button, self.example_button, self.file_type):
             widget.setEnabled(not running)
-        self.run_button.setEnabled(not running and state in ("ready", "raw"))
+        self.run_button.setEnabled(not running and ready)
         self.stop_button.setEnabled(running)
-        self.save_button.setEnabled(not running and self.project.chpt is not None)
+        self.save_button.setEnabled(not running and self.project.segments is not None)
 
     def log(self, text):
         self.log_view.appendPlainText(f"{time.strftime('%H:%M:%S')}  {text}")
@@ -237,19 +295,21 @@ class PipelinePanel(QWidget):
         self.progress.setValue(value)
 
     def _start(self, job, on_done):
+        # The job is over before its callback runs, which may start another job
         def done(result):
+            self.thread = self.worker = None
             self.progress.setRange(0, 1)
             self.progress.setValue(1)
             on_done(result)
-            self.thread = self.worker = None
             self.update_state()
-            self.finished.emit(True)
+            if self.thread is None:  # no job started by on_done
+                self.finished.emit(True)
 
         def failed(message):
+            self.thread = self.worker = None
             self.progress.setRange(0, 1)
             self.progress.setValue(0)
             self.log(message)
-            self.thread = self.worker = None
             self.update_state()
             self.finished.emit(False)
 
@@ -261,23 +321,30 @@ class PipelinePanel(QWidget):
             self.worker.cancel()
             self.log("Stopping after the current step...")
 
-    # 1. Opening a recording ----
+    # 1. Finding and checking the recordings ----
 
-    def choose_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open a recording", "",
-                                              "Recordings (*.parquet *.csv *.txt *.tsv)")
-        if path:
-            self.open_file(path)
+    def choose_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose the folder of the recordings")
+        if folder:
+            self.open_folder(folder)
 
-    def open_file(self, path):
-        path = Path(path)
+    def open_folder(self, folder, file_type=None):
+        """Find the files of the chosen type in the folder and check them."""
+        folder = Path(folder)
+        if file_type is not None:
+            self.file_type.setCurrentIndex(self.file_type.findData(file_type))
+        file_type = self.file_type.currentData()
+        min_samples = 3 * self.min_size.value()
 
         def job(w):
             w.busy()
-            w.say(f"Reading {path.name}...")
-            return pipeline.read_recording(path)
+            w.say(f"Searching {folder} for {FILE_TYPE_LABELS[file_type]} files...")
+            paths = rec.find_files(folder, file_type)
+            w.say(f"{len(paths)} files found; checking them...")
+            return rec.check_recordings(paths, folder, min_samples=min_samples,
+                                        progress=lambda i, n: (w.progress.emit(i, n), w.check()))
 
-        self._start(job, lambda imu: self._loaded(imu, path.name, example=False))
+        self._start(job, lambda table: self._checked(table, folder, file_type))
 
     def open_example(self):
         def job(w):
@@ -285,19 +352,17 @@ class PipelinePanel(QWidget):
                 w.say("Downloading the example recording (62 MB)...")
             else:
                 w.busy()
-            imu = data.read("example_imu", w.bytes)
-            w.say("Example recording read.")
-            return imu
+            return data.example_folder(w.bytes)
 
-        self._start(job, lambda imu: self._loaded(imu, data.EXAMPLE_RECORDING, example=True))
+        self._start(job, lambda folder: self.open_folder(folder, "parquet"))
 
-    def _loaded(self, imu, source, example):
-        self.is_example = example
-        self.raw = imu
+    def _checked(self, table, folder, file_type):
         self.last_settings = None
-        self.project.set_imu(imu, source=source, sr=self.sr.value())
-        state, _ = pipeline.recording_state(imu)
-        self.log(f"{source}: {len(imu):,} samples ({state}).")
+        self.project.set_recordings(table, folder=str(folder), file_type=file_type)
+        bad = table[~table.ok]
+        self.log(f"{len(table) - len(bad)} of {len(table)} files accepted.")
+        for row in bad.itertuples():
+            self.log(f"  Rejected {row.recording}: {row.problem}")
 
     # 2-4. Running ----
 
@@ -305,16 +370,19 @@ class PipelinePanel(QWidget):
         """The choices of the panel, read before the run starts."""
         clusters = ("article" if self.article_clusters.isChecked() else
                     "new" if self.new_clusters.isChecked() else None)
+        ok = self.project.accepted()
         return {
-            "source": self.project.source,
-            "sr": self.sr.value(),
-            "estimate_attitude": self.attitude.isChecked(),
-            "segmentation": "article" if self.article_segments.isChecked() else {
-                "pen": self.pen.value(), "min_size": self.min_size.value(),
-                "n_points_chunk": self.chunk.value(),
-                "gamma": None if self.auto_gamma.isChecked() else self.gamma.value()},
-            "features": {"kinematic": self.kinematic.isChecked(),
-                         "time_frequency": self.time_frequency.isChecked()},
+            "folder": self.project.folder,
+            "file_type": self.project.file_type,
+            "recordings": ok.recording.tolist(),
+            "sr": self.project.sr,
+            "segmentation": {"pen": self.pen.value(), "min_size": self.min_size.value(),
+                             "n_points_chunk": self.chunk.value()},
+            "n_jobs": self.n_jobs.value(),
+            "kinematic": self.kinematic.isChecked(),
+            "time_frequency": self.time_frequency.isChecked(),
+            "quaternions": (self.kinematic.isChecked() and self.quaternions.isChecked()
+                            and self.all_quaternions()),
             "clusters": clusters,
             "n_clusters": self.n_clusters.value() if clusters == "new" else None,
             "umap": clusters is not None and self.umap.isChecked(),
@@ -322,76 +390,86 @@ class PipelinePanel(QWidget):
 
     def run(self):
         s = self.settings()
-        if s["clusters"] and not any(s["features"].values()):
+        any_features = s["kinematic"] or s["time_frequency"]
+        if s["clusters"] and not any_features:
             self.log("Choose at least one group of features.")
             return
-        if s["clusters"] == "article" and not all(s["features"].values()):
+        if s["clusters"] == "article" and not (s["kinematic"] and s["time_frequency"]):
             self.log("The clusters of the article need both groups of features.")
             return
-        imu, sr, model = self.raw, s["sr"], self.article_model
+        ok = self.project.accepted()
+        paths, names, sizes = ok.path.tolist(), ok.recording.tolist(), ok.samples.tolist()
+        models = dict(self.article_models)
+        sr = s["sr"]
 
         def job(w):
-            nonlocal model
             result = {"settings": s}
-            current = imu
-            if s["estimate_attitude"]:
-                w.busy()
-                w.say("Estimating the attitude (EKF)...")
-                current = pipeline.estimate_attitude(current, sr)
-                result["imu"] = current
-            w.busy()
-            if s["segmentation"] == "article":
-                w.say("Segmentation of the article.")
-                chpt = pipeline.article_segmentation(w.bytes)
-            else:
-                w.say("Detecting the change points...")
-                chpt, gamma = pipeline.segment(current, **s["segmentation"])
-                result["gamma"] = gamma
-                s["segmentation"] = {**s["segmentation"], "gamma": gamma}
-            w.say(f"{len(chpt)} segments.")
-            result["chpt"] = chpt
-            if not any(s["features"].values()):
+            w.say(f"Shared segmentation model over {len(paths)} recordings...")
+            model = pipeline.fit_shared_model(paths, progress=w.progress.emit, check=w.check)
+            s["model"] = model
+            w.say(f"Kernel bandwidth (gamma): {model['gamma']:.6g}.")
+            w.say("Detecting the change points...")
+            chpts = pipeline.segment_all(paths, model, n_jobs=s["n_jobs"], sizes=sizes,
+                                         report=w.progress.emit, check=w.check,
+                                         **s["segmentation"])
+            segments = pipeline.segments_table(names, chpts, sr)
+            result.update(segments=segments, model=model)
+            kept = int((~segments.edge).sum())
+            w.say(f"{len(segments)} segments, {kept} kept ({len(segments) - kept} at the "
+                  "edges of the recordings).")
+            if not any_features:
                 return result
-            w.busy()
             w.say("Computing the features...")
-            features = pipeline.compute_features(current, chpt, sr, name=s["source"] or "recording",
-                                                 **s["features"])
+            features = pipeline.features_all(paths, chpts, names, sr, s["kinematic"],
+                                             s["time_frequency"], s["quaternions"],
+                                             n_jobs=s["n_jobs"], report=w.progress.emit,
+                                             check=w.check)
+            if features is None:
+                w.say("No segment to describe.")
+                return result
             w.say(f"{features.shape[1]} features per segment.")
             result["features"] = features
             if s["clusters"] == "article":
-                if model is None:
+                key = tuple(features.columns)
+                if key not in models:
                     size = data.missing_size(["features", "summary_table"])
+                    w.busy()
                     w.say("Loading the clustering of the article"
                           + (f" (downloading {size / MB:.0f} MB)..." if size else "..."))
-                    model = pipeline.ArticleModel.load(w.bytes)
-                    result["article_model"] = model
+                    models[key] = pipeline.ArticleModel.load(features.columns, w.bytes)
+                    result["article_model"] = (key, models[key])
+                model_a = models[key]
+                if len(model_a.columns) < 240:
+                    w.say(f"The article's mixture rebuilt on its {len(model_a.columns)} features "
+                          "also computed here.")
                 w.busy()
                 w.say("Assigning the segments to the clusters of the article...")
-                summary, Z = pipeline.assign_to_article(features, model)
+                summary, Z = pipeline.assign_to_article(features, model_a)
             elif s["clusters"] == "new":
+                w.busy()
                 w.say(f"Fitting a mixture of {s['n_clusters']} Gaussians...")
                 summary, Z = pipeline.fit_clusters(features, s["n_clusters"])
             else:
                 return result
             n_out = int(summary.is_outlier.sum())
-            w.say(f"{len(summary) - n_out} segments in {summary.cluster[summary.cluster >= 0].nunique()} "
-                  f"clusters, {n_out} outliers.")
+            w.say(f"{len(summary) - n_out} segments in "
+                  f"{summary.cluster[summary.cluster >= 0].nunique()} clusters, {n_out} outliers.")
             if s["umap"]:
+                w.busy()
                 w.say("Computing the UMAP map...")
                 summary = pipeline.add_umap(summary, Z)
             result["summary"] = summary
             return result
 
-        self.log("Running the pipeline.")
+        self.log(f"Running the pipeline on {len(paths)} recordings.")
         self._start(job, self._ran)
 
     def _ran(self, result):
         project = self.project
         if "article_model" in result:
-            self.article_model = result["article_model"]
-        if "imu" in result:
-            project.set_imu(result["imu"], source=project.source, sr=project.sr)
-        project.set_segments(result["chpt"])
+            key, model = result["article_model"]
+            self.article_models[key] = model
+        project.set_segments(result["segments"], result["model"])
         if "features" in result:
             project.set_features(result["features"])
         if "summary" in result:
@@ -411,7 +489,7 @@ class PipelinePanel(QWidget):
 
         p = self.project
         settings = {**(self.last_settings or {}), "versions": versions()}
-        written = pipeline.save_results(folder, segments=p.segments(), features=p.features,
-                                        summary=p.summary, settings=settings)
+        written = pipeline.save_results(folder, recordings=p.recordings, segments=p.segments,
+                                        features=p.features, summary=p.summary, settings=settings)
         self.log("Saved: " + ", ".join(path.name for path in written) + f" in {folder}")
         return written

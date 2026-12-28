@@ -1,47 +1,58 @@
 """The data of a session, shared by the panels.
 
-A `Project` holds the recording, its segmentation, the features of the
-segments and their clusters. Each panel reads it, and is told by a Qt signal
-when a part changes, so that the panels stay in step without knowing about
-each other. Setting a part clears the parts computed from it (new segments
-make the features and clusters out of date).
+A `Project` holds a batch of recordings (the files of a folder and their
+checks), their segments, the features of the segments and their clusters.
+Each panel reads it, and is told by a Qt signal when a part changes, so
+that the panels stay in step without knowing about each other. Setting a
+part clears the parts computed from it (new segments make the features and
+clusters out of date).
+
+The recordings themselves are read from their files when needed
+(`recording`), so that a large batch does not have to fit in memory.
 """
-import numpy as np
-import pandas as pd
+from collections import OrderedDict
+
 from PySide6.QtCore import QObject, Signal
+
+from dissect_gui import recordings as rec
 
 
 class Project(QObject):
-    """Recording, segments, features and clusters of a session."""
+    """Recordings, segments, features and clusters of a session."""
 
-    imu_changed = Signal()
+    recordings_changed = Signal()
     segments_changed = Signal()
     features_changed = Signal()
     clusters_changed = Signal()
 
+    CACHE = 2  # recordings kept in memory by `recording`
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.imu = None        # DataFrame: the preprocessed recording, one row per sample
-        self.source = None     # where the recording comes from (file name, "example data", ...)
-        self.sr = 300.0        # sampling rate, in Hz
-        self.chpt = None       # array: the end (exclusive) of each segment, the last one len(imu)
-        self.features = None   # DataFrame: one row per segment
-        self.summary = None    # DataFrame: probabilities, is_outlier, cluster (and UMAP), per segment
+        self.folder = None      # the folder of the recordings
+        self.file_type = None   # "csv", "txt", "parquet" or "pickle"
+        self.recordings = None  # DataFrame: one row per file (recordings.check_recordings)
+        self.sr = None          # the sampling rate of the accepted recordings, in Hz
+        self.model = None       # dict: the shared segmentation model (pipeline.fit_shared_model)
+        self.segments = None    # DataFrame: recording, iloc_start, iloc_end, duration, edge
+        self.features = None    # DataFrame: one row per segment not at an edge
+        self.summary = None     # DataFrame: probabilities, is_outlier, cluster (and UMAP)
+        self._cache = OrderedDict()
 
     # Setting each part clears those computed from it
-    def set_imu(self, imu, source=None, sr=300.0):
-        self.imu = imu
-        self.source = source
-        self.sr = float(sr)
-        self.imu_changed.emit()
+    def set_recordings(self, recordings, folder=None, file_type=None):
+        self.recordings = recordings
+        self.folder = folder
+        self.file_type = file_type
+        self.sr = (rec.common_rate(recordings)
+                   if recordings is not None and recordings.ok.any() else None)
+        self._cache.clear()
+        self.recordings_changed.emit()
         self.set_segments(None)
 
-    def set_segments(self, chpt):
-        if chpt is not None:
-            chpt = np.asarray(chpt, dtype=int)
-            if self.imu is None or chpt[-1] != len(self.imu):
-                raise ValueError("The last change point must be the length of the recording.")
-        self.chpt = chpt
+    def set_segments(self, segments, model=None):
+        self.segments = segments
+        self.model = model
         self.segments_changed.emit()
         self.set_features(None)
 
@@ -54,21 +65,32 @@ class Project(QObject):
         self.summary = summary
         self.clusters_changed.emit()
 
-    def segments(self):
-        """Start, end (0-based, end excluded) and duration (s) of each segment."""
-        if self.chpt is None:
+    def accepted(self):
+        """The rows of the recordings that passed the checks."""
+        if self.recordings is None:
             return None
-        start = np.concatenate([[0], self.chpt[:-1]])
-        return pd.DataFrame({"iloc_start": start, "iloc_end": self.chpt,
-                             "duration": (self.chpt - start) / self.sr})
+        return self.recordings[self.recordings.ok]
+
+    def recording(self, name):
+        """The table of a recording, read from its file (the last ones kept)."""
+        if name not in self._cache:
+            row = self.recordings.set_index("recording").loc[name]
+            self._cache[name] = rec.read_recording(row.path)
+            while len(self._cache) > self.CACHE:
+                self._cache.popitem(last=False)
+        self._cache.move_to_end(name)
+        return self._cache[name]
 
     def status(self):
         """One line for the status bar."""
-        if self.imu is None:
-            return "No recording: open one in the Pipeline panel."
-        parts = [f"{self.source or 'Recording'}: {len(self.imu) / self.sr / 60:.1f} min"]
-        if self.chpt is not None:
-            parts.append(f"{len(self.chpt)} segments")
+        if self.recordings is None:
+            return "No recordings: choose a folder in the Pipeline panel."
+        ok = self.accepted()
+        parts = [f"{len(ok)} of {len(self.recordings)} recordings accepted"]
+        if len(ok):
+            parts.append(f"{ok.duration_s.sum() / 60:.1f} min at {self.sr:g} Hz")
+        if self.segments is not None:
+            parts.append(f"{int((~self.segments.edge).sum())} segments")
         if self.features is not None:
             parts.append(f"{self.features.shape[1]} features")
         if self.summary is not None:

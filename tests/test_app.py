@@ -1,14 +1,22 @@
 """Tests of the main window and the project."""
 import numpy as np
 import pandas as pd
-import pytest
 
 from dissect_gui.app import MainWindow, versions
 from dissect_gui.project import Project
 
 
-def recording(n=3000):
-    return pd.DataFrame(np.zeros((n, 3)), columns=["gx", "gy", "gz"])
+def recordings(ok=(True, True, False)):
+    return pd.DataFrame({"recording": [f"r{i}" for i in range(len(ok))], "path": "",
+                         "ok": list(ok), "samples": 18000, "duration_s": 60.0, "sr": 300.0,
+                         "quaternions": False, "problem": ""})
+
+
+def segments(n=4):
+    edge = np.zeros(n, dtype=bool)
+    edge[[0, -1]] = True
+    return pd.DataFrame({"recording": "r0", "iloc_start": np.arange(n) * 10,
+                         "iloc_end": np.arange(1, n + 1) * 10, "duration": 1 / 30, "edge": edge})
 
 
 def test_main_window_has_the_three_panels(qtbot):
@@ -17,7 +25,7 @@ def test_main_window_has_the_three_panels(qtbot):
     tabs = [window.tabs.tabText(i) for i in range(window.tabs.count())]
     assert tabs == ["Pipeline", "Segments", "Clusters"]
     assert window.windowTitle() == "DISSeCT"
-    assert "No recording" in window.statusBar().currentMessage()
+    assert "No recordings" in window.statusBar().currentMessage()
 
 
 def test_about_shows_the_versions(qtbot):
@@ -32,30 +40,38 @@ def test_about_shows_the_versions(qtbot):
 def test_status_follows_the_project(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
-    window.project.set_imu(recording(18000), source="test.parquet")
-    assert window.statusBar().currentMessage() == "test.parquet: 1.0 min"
-    window.project.set_segments([6000, 18000])
-    assert window.statusBar().currentMessage() == "test.parquet: 1.0 min, 2 segments"
+    window.project.set_recordings(recordings(), folder="data")
+    assert window.statusBar().currentMessage() == "2 of 3 recordings accepted, 2.0 min at 300 Hz"
+    window.project.set_segments(segments())
+    assert window.statusBar().currentMessage().endswith("300 Hz, 2 segments")
 
 
 def test_new_parts_clear_what_was_computed_from_them(qtbot):
     project = Project()
-    project.set_imu(recording())
-    project.set_segments([1000, 3000])
+    project.set_recordings(recordings())
+    project.set_segments(segments(), model={"gamma": 0.1})
     project.set_features(pd.DataFrame({"duration": [3.3, 6.7]}))
     project.set_clusters(pd.DataFrame({"cluster": [0, 1]}))
     with qtbot.waitSignals([project.segments_changed, project.features_changed,
                             project.clusters_changed]):
-        project.set_imu(recording(), source="other")
-    assert project.chpt is None and project.features is None and project.summary is None
+        project.set_recordings(recordings((True,)))
+    assert project.segments is None and project.model is None
+    assert project.features is None and project.summary is None
+    assert project.sr == 300 and len(project.accepted()) == 1
 
 
-def test_segments(qtbot):
+def test_recordings_are_read_when_needed(qtbot, tmp_path):
+    from helpers import recording
+
+    table = recordings((True, True, True))
+    for i in range(3):
+        path = tmp_path / f"r{i}.parquet"
+        recording(seconds=1, seed=i).to_parquet(path)
+        table.loc[i, "path"] = str(path)
     project = Project()
-    project.set_imu(recording(), sr=300)
-    project.set_segments([600, 3000])
-    s = project.segments()
-    assert s.iloc_start.tolist() == [0, 600]
-    assert s.duration.tolist() == [2.0, 8.0]
-    with pytest.raises(ValueError, match="last change point"):
-        project.set_segments([600, 2000])
+    project.set_recordings(table)
+    first = project.recording("r0")
+    assert "ax_R" in first.columns and project.recording("r0") is first
+    project.recording("r1")
+    project.recording("r2")
+    assert list(project._cache) == ["r1", "r2"]  # the last two only
