@@ -42,3 +42,10 @@ def test_version_and_self_test(capsys):
     assert "dissect-gui" in capsys.readouterr().out
     assert selftest.main() == 0
     assert "Self-test passed: 5 steps." in capsys.readouterr().out
+
+
+def test_the_launcher_leaves_other_arguments_to_multiprocessing(launch, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    # multiprocessing's own form (key=value) is not loky's
+    assert not launch.run_loky_worker_windows(["exe", "--multiprocessing-fork", "parent_pid=1"])
+    assert not launch.run_loky_worker_windows(["exe", "--self-test"])
