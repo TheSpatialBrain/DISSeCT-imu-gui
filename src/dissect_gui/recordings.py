@@ -6,7 +6,11 @@ A recording is a table with one row per sample and at least these columns:
 - the acceleration, in g: `ax`, `ay`, `az`;
 - the angular velocity, in degrees/s: `gx`, `gy`, `gz` (or `wx`, `wy`, `wz`);
 - the gravitational acceleration, in g: `aGx`, `aGy`, `aGz` (or `ax_G`, ...);
-- optionally, the quaternions of the attitude: `qw`, `qx`, `qy`, `qz`.
+- optionally, the quaternions of the attitude: `qw`, `qx`, `qy`, `qz` (or
+  `quat_w`..., `quaternion_w`...), rotating the frame of the head into the
+  Earth frame (z up): the gravitational acceleration, normalized, is the
+  vertical (0, 0, 1) rotated back by each quaternion. Numbered names (`q0`...)
+  are not accepted: some tools put the scalar first, others last.
 
 Names are matched loosely: upper or lower case, with or without `_`, `-`,
 `.` or spaces anywhere (`aG_x`, `AG-X`, `a_g_x`, `ax_G` are all the
@@ -24,6 +28,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from dissect.data_loading import COL_ACC, COL_ACC_G, COL_ACC_R, COL_GYR, COL_QUAT
+from scipy.spatial.transform import Rotation
 
 # File types offered to the user, and their extensions
 FILE_TYPES = {
@@ -44,10 +49,12 @@ for axis in "xyz":
     ALIASES[f"g{axis}"] = {f"g{axis}", f"w{axis}"}
     ALIASES[f"a{axis}_G"] = {f"ag{axis}", f"a{axis}g"}
 for axis in "wxyz":
-    ALIASES[f"q{axis}"] = {f"q{axis}"}
+    ALIASES[f"q{axis}"] = {f"q{axis}", f"quat{axis}", f"quaternion{axis}"}
 
 MAX_GAP = 1.5          # a time step longer than this many sampling periods is a gap
 MAX_RATE_SPREAD = 0.01  # sampling rates may differ by 1% from the median rate
+MAX_QUAT_NORM_ERROR = 1e-3  # quaternions must have a norm of 1 +- this
+MAX_GRAVITY_ANGLE = 5.0  # degrees: median angle allowed between aG and the quaternions' vertical
 
 
 class RecordingError(ValueError):
@@ -132,6 +139,11 @@ def standardize(table):
     if missing:
         raise RecordingError("missing columns: " + ", ".join(missing))
     quaternions = all(q in found for q in COL_QUAT)
+    some = [q for q in COL_QUAT if q in found]
+    if some and not quaternions:
+        absent = [q for q in ["qw", "qx", "qy", "qz"] if q not in found]
+        raise RecordingError(f"incomplete quaternions: {', '.join(absent)} missing "
+                             f"(found {', '.join(found[q] for q in some)})")
     names = REQUIRED + (COL_QUAT if quaternions else [])
     out = pd.DataFrame({name: pd.to_numeric(table[found[name]], errors="coerce").to_numpy(float)
                         for name in names})
@@ -149,6 +161,34 @@ def read_recording(path):
 
 def has_quaternions(imu):
     return all(q in imu.columns for q in COL_QUAT)
+
+
+def gravity_angle(imu, n_max=100_000):
+    """Angles (degrees) between the gravitational acceleration and the
+    vertical given by the quaternions, on at most `n_max` samples."""
+    step = max(1, len(imu) // n_max)
+    q = imu[COL_QUAT].to_numpy()[::step]
+    g = imu[COL_ACC_G].to_numpy()[::step]
+    vertical = Rotation.from_quat(q).inv().apply([0.0, 0.0, 1.0])
+    cos = np.einsum("ij,ij->i", vertical, g / np.linalg.norm(g, axis=1, keepdims=True))
+    return np.degrees(np.arccos(np.clip(cos, -1, 1)))
+
+
+def check_quaternions(imu):
+    """RecordingError if the quaternions are not unit quaternions, or do not
+    agree with the gravitational acceleration."""
+    norm = np.linalg.norm(imu[COL_QUAT].to_numpy(), axis=1)
+    error = np.abs(norm - 1).max()
+    if error > MAX_QUAT_NORM_ERROR:
+        raise RecordingError(f"the quaternions are not unit quaternions (norm up to "
+                             f"{norm[np.argmax(np.abs(norm - 1))]:.4g})")
+    angle = np.median(gravity_angle(imu))
+    if angle > MAX_GRAVITY_ANGLE:
+        raise RecordingError(
+            f"the quaternions disagree with the gravitational acceleration (median "
+            f"{angle:.1f} degrees): they must rotate the head frame into the Earth frame "
+            f"(z up), with qw the scalar part, and come from the same attitude estimate")
+    return angle
 
 
 def sampling_rate(time):
@@ -183,6 +223,8 @@ def describe(path, folder):
         if not 0.9 < norm < 1.1:
             raise RecordingError(f"the gravitational acceleration is not about 1 (median "
                                  f"norm {norm:.3g}): is it in g?")
+        if row["quaternions"]:
+            check_quaternions(imu)
         row["ok"] = True
     except (RecordingError, OSError, ValueError, KeyError) as exc:
         row["problem"] = str(exc)

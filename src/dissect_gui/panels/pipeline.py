@@ -42,7 +42,8 @@ COLUMNS_HELP = (
     "Each file: one row per sample, with a time column in seconds (time, t or timestamp), "
     "the acceleration ax, ay, az (g), the angular velocity gx, gy, gz or wx, wy, wz "
     "(degrees/s) and the gravitational acceleration aGx, aGy, aGz or ax_G... (g); "
-    "quaternions qw, qx, qy, qz optional. Upper or lower case, with or without _ or -. "
+    "quaternions qw, qx, qy, qz optional (head frame into Earth frame, z up, qw the scalar). "
+    "Upper or lower case, with or without _ or -. "
     "The attitude must be estimated beforehand."
 )
 
