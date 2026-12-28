@@ -46,6 +46,7 @@ def test_version_and_self_test(capsys):
 
 def test_the_launcher_leaves_other_arguments_to_multiprocessing(launch, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
-    # multiprocessing's own form (key=value) is not loky's
+    # multiprocessing's own form (key=value), and loky's without the parent, are not ours
     assert not launch.run_loky_worker_windows(["exe", "--multiprocessing-fork", "parent_pid=1"])
+    assert not launch.run_loky_worker_windows(["exe", "--multiprocessing-fork", "123"])
     assert not launch.run_loky_worker_windows(["exe", "--self-test"])
