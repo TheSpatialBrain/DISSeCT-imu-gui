@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 REPOSITORY = "TheSpatialBrain/DISSeCT-imu-python"
 REF = "v0.2.0"
@@ -101,20 +102,37 @@ def missing_size(names):
 def example_folder(progress=None):
     """A folder holding the example recording, ready for the pipeline.
 
-    The example recording of DISSeCT-imu-python has no time column: it is
-    written once in the cache, with its time (300 Hz) added, as
-    `example/<EXAMPLE_RECORDING>.parquet`.
+    The example recording of DISSeCT-imu-python is the file
+    20211222_AM-RF011-00.csv of the EBRAINS dataset of the article: it is
+    written once in the cache as `example/<EXAMPLE_RECORDING>.parquet`, laid
+    out as the EBRAINS files, with its IMU counter and no time column (read it
+    with a sampling rate of 300 Hz). The counter links its segments to its
+    pose (`example_pose_folder`).
     """
     folder = cache_dir() / "example"
     target = folder / f"{EXAMPLE_RECORDING}.parquet"
-    if not target.exists():
-        from dissect.data_loading import COL_ACC, COL_ACC_G, COL_GYR, COL_QUAT, SR
+    if not target.exists() or "counter" not in pq.read_schema(target).names:  # or an older layout
+        from dissect.data_loading import COL_ACC, COL_ACC_G, COL_GYR, COL_QUAT
 
         imu = read("example_imu", progress)
-        table = imu[COL_ACC + COL_GYR + COL_ACC_G + COL_QUAT].reset_index(drop=True)
-        table.insert(0, "time", table.index / SR)
+        table = imu[COL_ACC + COL_GYR + COL_ACC_G + COL_QUAT]
+        table = table.rename_axis("counter").reset_index()
         folder.mkdir(parents=True, exist_ok=True)
         part = target.with_suffix(".part")
-        table.to_parquet(part)
+        table.to_parquet(part, index=False)
+        part.replace(target)
+    return folder
+
+
+def example_pose_folder(progress=None):
+    """A folder holding the pose of the example recording (from video, 30 Hz),
+    indexed by the IMU counter: `example_pose/<EXAMPLE_RECORDING>.parquet`."""
+    folder = cache_dir() / "example_pose"
+    target = folder / f"{EXAMPLE_RECORDING}.parquet"
+    if not target.exists():
+        pose = read("example_pose", progress)
+        folder.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix(".part")
+        pose.reset_index().to_parquet(part, index=False)
         part.replace(target)
     return folder

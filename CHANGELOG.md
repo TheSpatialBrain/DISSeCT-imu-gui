@@ -4,6 +4,8 @@ Versions follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+- Segments panel: the table of the segments (filtered by recording, cluster and duration; edge segments and outliers shown or not; sortable), *Previous* / *Next*; for the selected segment, its signals around it with the change points (pyqtgraph), its tilt on a 3D sphere and a map of the sphere (with the heading), its features with their percentile in the batch, and the 3D pose of the animal from a folder of pose files linked by the IMU counter (`dissect_gui.pose`); examples of a cluster side by side, clickable. Recordings and poses read in the background; recordings cached on disk as Parquet.
+- The example recording is laid out as the EBRAINS files (counter, no time column; read at 300 Hz), with its pose (`dissect_gui.data.example_pose_folder`).
 - Main window with the Pipeline, Segments and Clusters panels (placeholders), a project shared by the panels, the `dissect-gui` command, installation with uv, tests with pytest-qt.
 - Depends on `dissect` 0.2.0 (DISSeCT-imu-python).
 - The pipeline is that of `dissect` (DISSeCT-imu-python, its main after the batch functions): `dissect.recordings`, `dissect.batch` and `dissect.clustering` replace the interface's own copies.

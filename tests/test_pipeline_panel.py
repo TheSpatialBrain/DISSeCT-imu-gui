@@ -134,6 +134,9 @@ def test_example_recording_with_the_article(qtbot, window, tmp_path, monkeypatch
     assert blocker.args == [True], panel.log_view.toPlainText()
     p = window.project
     assert p.recordings.ok.tolist() == [True] and p.recordings.quaternions.iloc[0]
+    # laid out as the EBRAINS file: a counter (34 samples lost, filled), and its pose
+    assert p.recordings.time_from.iloc[0] == "counter" and p.recordings.filled.iloc[0] == 34
+    assert p.pose_folder is not None and len(p.pose(p.recordings.recording.iloc[0])) == 66658
     panel.umap.setChecked(False)
     run_and_wait(qtbot, panel)
     assert p.features.shape[1] == 240
@@ -142,10 +145,15 @@ def test_example_recording_with_the_article(qtbot, window, tmp_path, monkeypatch
     article = article[article.index.str.startswith(p.recordings.recording.iloc[0])]
     assert 0.8 < len(p.summary) / len(article) < 1.3
     assert p.summary.cluster[p.summary.cluster >= 0].nunique() > 40
-    # The segments found by both get the same cluster, mostly
-    both = p.summary.index.intersection(article.index)
-    assert len(both) > 1000
-    assert (p.summary.cluster[both] == article.cluster[both]).mean() > 0.9
+    # The segments found by both (named after their rows in the file, as the
+    # article's) get the same cluster, mostly
+    seg = p.segments.loc[p.summary.index]
+    as_article = (seg.recording + "-" + seg.row_start.map("{:07d}".format) + "-"
+                  + seg.row_end.map("{:07d}".format))
+    both = as_article.isin(article.index).to_numpy()
+    assert both.sum() > 1000
+    same = p.summary.cluster.to_numpy()[both] == article.cluster[as_article[both]].to_numpy()
+    assert same.mean() > 0.9
 
 
 def test_callbacks_run_in_the_thread_of_the_window(qtbot):

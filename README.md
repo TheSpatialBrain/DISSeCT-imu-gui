@@ -12,7 +12,7 @@ The interface is built in stages:
 |---|---|---|
 | 1 | Main window, project, installation | done |
 | 2 | **Pipeline**: a folder of recordings (or the example data), checked, segmented with one model, features, clusters, results saved | done |
-| 3 | **Segments**: the signals with the segment boundaries, the list of segments, the features and cluster of the selected one | to do |
+| 3 | **Segments**: the table of the segments, filtered; the signals, tilt, features and 3D pose of the selected one; examples of a cluster | done |
 | 4 | **Clusters**: the UMAP map of the segments by cluster; click a point to see its segment | to do |
 
 ## Installation
@@ -71,6 +71,20 @@ The panel runs DISSeCT on a batch of recordings: all the files of a folder, segm
 **Agreement with the article.** On the whole dataset of the article (notebook 06 of DISSeCT-imu-python), 47.8% of the article's segments have the same boundaries in the files, and 98.6% of those land in the same cluster. On the example recording, the segments whose boundaries are also the article's land in their article cluster 99.2% of the time with the 240 features, 98.5% with the 234 (without the heading). The rebuilt mixture itself accounts for most of the difference: on the article's own features, it gives back 99.2% of the clusters with 240 features, 98.3% with 234.
 
 **Where the example data is kept.** In the cache folder of the interface (`~/.cache/dissect-gui/data` on Linux, `%LOCALAPPDATA%\dissect-gui\data` on Windows). If you have a clone of DISSeCT-imu-python, set the environment variable `DISSECT_DATA_DIR` to its `data` folder to use those files instead.
+
+## The Segments panel
+
+The segments of the last run of the Pipeline panel. On the left, their table: recording, rows, start and duration, cluster, outlier, edge; filtered by recording, cluster and duration (edge segments hidden unless *Edge segments* is ticked), sortable by any column. Select a segment, or step through the table with *Previous* and *Next*. On the right, the selected segment:
+
+- **Signals**: the acceleration, angular velocity and gravitational acceleration of its recording, a few seconds around it (*Around the segment*), the segment shaded and the change points dashed. Pan and zoom with the mouse.
+- **Tilt**: the path of the direction of gravity during the segment, on a 3D sphere and on a map of the sphere (as notebook 05 of DISSeCT-imu-python), with the heading if the recording has quaternions (from the gyroscope only, the heading drifts: compare segments, not recordings).
+- **Features**: the features of the segment, filtered by name, with their percentile among all the segments of the batch.
+- **Pose**: the 3D pose of the animal during the segment, from video, light to dark from start to end. *Pose folder...* chooses a folder of pose files: CSV or Parquet, with a `counter` column (the IMU counter at each video frame) and the coordinates of the keypoints (`snout_x`, `snout_y`, `snout_z`, ...), named after the recordings (`<recording>.csv`, or cut into pieces `<recording>-<anything>.csv`), such as the folder `data/3D_pose/by_chunks/` of the EBRAINS dataset of the article. The segments are linked to the video frames by the counter, so this needs recordings with a counter. *Example recording* (Pipeline panel) sets the pose of the example recording.
+- **Cluster examples**: nine segments of a cluster, picked at random (*Other examples* for others), their angular velocity side by side; click one to select it.
+
+The recordings are read in the background the first time a segment of theirs is shown; the last three are kept in memory, and all of them in a temporary folder (as Parquet), faster to read again.
+
+**The example recording** is laid out as the files of the EBRAINS dataset (the file `20211222_AM-RF011-00.csv`): a counter and no time column. *Example recording* sets the sampling rate (300 Hz) itself; its 34 lost samples are filled.
 
 ## Updating
 
