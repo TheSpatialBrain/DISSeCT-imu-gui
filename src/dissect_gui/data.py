@@ -19,7 +19,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 REPOSITORY = "TheSpatialBrain/DISSeCT-imu-python"
-REF = "v0.2.0"
+REF = "v0.3.0"
 BASE_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/{REF}/data"
 
 # name: (file, size in bytes, MD5)

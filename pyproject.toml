@@ -24,8 +24,7 @@ default-groups = ["dev"]
 
 [tool.uv.sources]
 # The pipeline, at a released version of DISSeCT-imu-python
-# main after the batch functions (dissect.recordings, dissect.batch), not yet in a release
-dissect = { git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python", rev = "23160ecbf89481141a967dcf99824cf09e62344d" }
+dissect = { git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python", tag = "v0.3.0" }
 # IMU-analysis, at the commit that DISSeCT-imu-python pins: uv reads the sources
 # of this project only, not those of its dependencies, so it is repeated here
 imu-analysis-python = { git = "https://github.com/TheSpatialBrain/IMU-analysis", subdirectory = "analysis/python", rev = "96a48fb975a23c8ec13750f1ecbb6fafdfb58dca" }
