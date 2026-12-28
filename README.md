@@ -12,7 +12,25 @@ The interface only calls the functions of the `dissect` package, at a released v
 | **Segments** | the table of the segments, filtered; the signals, tilt, features and 3D pose of the selected one; examples of a cluster |
 | **Clusters** | the table of the clusters; the UMAP map (click a point to see its segment), the profile of a cluster, the time of each recording in each cluster, the transitions between clusters |
 
-## Installation
+## Download
+
+Each [release](https://github.com/TheSpatialBrain/DISSeCT-imu-gui/releases) has executables, ready to run, under *Assets*: nothing else to install (about 330 MB to download).
+
+| System | File | To start it |
+| --- | --- | --- |
+| Windows (64-bit) | `DISSeCT-<version>-windows-x86_64.zip` | extract the folder, then run `DISSeCT.exe` in it |
+| macOS, Apple silicon (M1 and later) | `DISSeCT-<version>-macos-arm64.zip` | extract `DISSeCT.app` (move it to *Applications* if you like), then open it |
+| macOS, Intel | `DISSeCT-<version>-macos-x86_64.zip` | as above |
+| Linux (x86-64; Ubuntu 22.04, Debian 12 or later) | `DISSeCT-<version>-linux-x86_64.tar.gz` | `tar -xzf` it, then run `DISSeCT/DISSeCT` |
+
+The executables are not signed, so the first time:
+
+- **macOS** says that the app "cannot be opened because the developer cannot be verified", or that it "is damaged": right-click (or Control-click) `DISSeCT.app`, choose *Open*, then *Open* again; or, in a terminal, `xattr -dr com.apple.quarantine DISSeCT.app`.
+- **Windows** SmartScreen may say that it "protected your PC": click *More info*, then *Run anyway*.
+
+The first UMAP map takes about a minute longer (Numba compiles it once, then keeps it in your cache folder). To check that an executable works on your computer: `dissect-gui --self-test` from a terminal, in the folder of the executables (on macOS, `DISSeCT.app/Contents/MacOS/dissect-gui --self-test`). How they are built: [`packaging/README.md`](packaging/README.md).
+
+## Installation from the source code
 
 You need [git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/getting-started/installation/), as for DISSeCT-imu-python. In a terminal:
 
