@@ -11,7 +11,7 @@ The interface is built in stages:
 | Stage | Panel | Status |
 |---|---|---|
 | 1 | Main window, project, installation | done |
-| 2 | **Pipeline**: open a recording (or the example data), run the segmentation, the features and the cluster assignment, save the results | to do |
+| 2 | **Pipeline**: open a recording (or the example data), run the segmentation, the features and the cluster assignment, save the results | done |
 | 3 | **Segments**: the signals with the segment boundaries, the list of segments, the features and cluster of the selected one | to do |
 | 4 | **Clusters**: the UMAP map of the segments by cluster; click a point to see its segment | to do |
 
@@ -35,6 +35,22 @@ From the `DISSeCT-imu-gui` folder:
 uv run dissect-gui
 ```
 
+## The Pipeline panel
+
+1. **Recording.** *Open a file...* reads a Parquet or CSV file with one row per sample. It needs either the preprocessed columns of DISSeCT (`ax_G`…, `ax_R`…, `gx`…, `qx`…`qw`, as in its example data), or only the accelerometer (`ax`, `ay`, `az`, in g) and the gyroscope (`gx`, `gy`, `gz`, in degrees/s, aligned to the head frame, offsets removed). In the second case, the attitude is estimated first, with the EKF of IMU-analysis, as in notebook 00. *Example recording* opens the example recording of DISSeCT-imu-python (39 min), downloaded the first time (62 MB).
+2. **Segmentation.** Kernel change point detection, with the parameters of notebook 01 (penalty 14, segments of at least 10 samples, chunks of 18,000 samples, bandwidth estimated). For the example recording, the segmentation of the article can be used instead.
+3. **Features.** The 198 kinematic and 42 time-frequency features of each segment (notebook 02).
+4. **Clusters.**
+   - *Clusters of the article* (default): the segments are put in the 48 clusters of the article. Its mixture is rebuilt from its summary table, and the segments are placed with its z-scores and PCA. Outliers are judged against the article's segments. This needs both groups of features, and downloads the article's features once (107 MB).
+   - *A new mixture* fitted on the segments of this recording, with the number of clusters of your choice. One recording has a few thousand segments: too few for 48 clusters in 30 dimensions to be reliable.
+   - Optionally, the UMAP map of the segments (about a minute), for the Clusters panel.
+
+*Run* runs the steps in the background: the log shows them as they go, and *Stop* stops after the current step. *Save the results...* writes, in a folder of your choice, `segments.parquet` (start and end of each segment), `features.parquet`, `clusters.parquet` (laid out as the article's summary table) and `settings.json` (the parameters, and the versions of the software).
+
+On the example recording, with the segmentation of the article, 99.1% of the segments land in their cluster of the article. Most of the difference comes from the rebuilt mixture itself, which gives 99.2% on the article's own features, and a little from the gyroscope zero crossings, which DISSeCT-imu-python now counts in both directions (see its README).
+
+**Where the example data is kept.** In the cache folder of the interface (`~/.cache/dissect-gui/data` on Linux, `%LOCALAPPDATA%\dissect-gui\data` on Windows). If you have a clone of DISSeCT-imu-python, set the environment variable `DISSECT_DATA_DIR` to its `data` folder to use those files instead.
+
 ## Updating
 
 ```bash
@@ -48,7 +64,7 @@ uv sync
 uv run pytest
 ```
 
-The tests run without opening windows.
+The tests run without opening windows. With `DISSECT_DATA_DIR` set (see above), one more test runs the whole pipeline on the example recording (about a minute).
 
 ## Credits and license
 
