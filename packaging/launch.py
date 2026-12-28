@@ -3,7 +3,7 @@
 The pool of processes (joblib's loky, multiprocessing) starts its workers by
 running this executable as it would a Python interpreter: with `-c <code>`
 or `-m <module>`, after options such as -B -S -I (loky on Linux and macOS),
-or with --multiprocessing-fork (multiprocessing on Windows). A bundled
+or with --multiprocessing-fork (loky and multiprocessing on Windows). A bundled
 executable is not an interpreter: these are handled here, first.
 """
 import multiprocessing
@@ -26,6 +26,19 @@ def run_as_interpreter(argv):
 
         sys.argv = [args[1], *args[2:]]
         runpy.run_module(args[1], run_name="__main__", alter_sys=True)
+        return True
+    return False
+
+
+def run_loky_worker_windows(argv):
+    """On Windows, loky starts a worker of a bundled interface as
+    `<exe> --multiprocessing-fork <pipe handle>`: run it (multiprocessing's own
+    handler, of PyInstaller, expects `key=value` arguments there)."""
+    if sys.platform == "win32" and len(argv) == 3 and argv[1] == "--multiprocessing-fork" \
+            and argv[2].isdigit():
+        from joblib.externals.loky.backend.popen_loky_win32 import main
+
+        main(int(argv[2]))
         return True
     return False
 
@@ -55,6 +68,8 @@ def numba_cache():
 
 
 if __name__ == "__main__":
+    if getattr(sys, "frozen", False) and run_loky_worker_windows(sys.argv):
+        sys.exit(0)
     multiprocessing.freeze_support()  # --multiprocessing-fork: runs the worker and exits
     if getattr(sys, "frozen", False):
         numba_cache()

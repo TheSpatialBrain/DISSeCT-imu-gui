@@ -33,9 +33,9 @@ jobs:
             system: linux-x86_64
           - os: windows-latest
             system: windows-x86_64
-          - os: macos-14       # Apple silicon
+          - os: macos-15       # Apple silicon
             system: macos-arm64
-          - os: macos-13       # Intel
+          - os: macos-15-intel # Intel
             system: macos-x86_64
     steps:
       - uses: actions/checkout@v4
