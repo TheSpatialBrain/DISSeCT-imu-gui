@@ -389,14 +389,26 @@ class PipelinePanel(QWidget):
                 "max_fill": self.max_fill.value(), "split": self.split.isChecked()}
 
     def open_example(self):
+        """The example recording, laid out as the EBRAINS files (a counter, no time
+        column: read at 300 Hz), with its pose."""
         def job(w):
             if data.local_path("example_imu") is None:
                 w.say("Downloading the example recording (62 MB)...")
             else:
                 w.busy()
-            return data.example_folder(w.bytes)
+            folder = data.example_folder(w.bytes)
+            if data.local_path("example_pose") is None:
+                w.say("Downloading its pose (23 MB)...")
+            return folder, data.example_pose_folder(w.bytes)
 
-        self._start(job, lambda folder: self.open_folder(folder, "parquet"))
+        def opened(folders):
+            folder, pose_folder = folders
+            self.no_time.setChecked(True)
+            self.sr.setValue(300.0)
+            self.project.set_pose_folder(pose_folder)
+            self.open_folder(folder, "parquet")
+
+        self._start(job, opened)
 
     def _checked(self, table, folder, file_type, options):
         self.last_settings = None

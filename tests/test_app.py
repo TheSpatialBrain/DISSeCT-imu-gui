@@ -64,8 +64,8 @@ def test_new_parts_clear_what_was_computed_from_them(qtbot):
 def test_recordings_are_read_when_needed(qtbot, tmp_path):
     from helpers import recording
 
-    table = recordings((True, True, True))
-    for i in range(3):
+    table = recordings((True, True, True, True))
+    for i in range(4):
         path = tmp_path / f"r{i}.parquet"
         recording(seconds=1, seed=i).to_parquet(path)
         table.loc[i, "path"] = str(path)
@@ -73,6 +73,7 @@ def test_recordings_are_read_when_needed(qtbot, tmp_path):
     project.set_recordings(table)
     first = project.recording("r0")
     assert "ax_R" in first.columns and project.recording("r0") is first
-    project.recording("r1")
-    project.recording("r2")
-    assert list(project._cache) == ["r1", "r2"]  # the last two only
+    for name in ("r1", "r2", "r3"):
+        project.recording(name)
+    assert list(project._cache) == ["r1", "r2", "r3"]  # the last three only
+    assert project.recording("r0").equals(first)  # read again from the disk cache
