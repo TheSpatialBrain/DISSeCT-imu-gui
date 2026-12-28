@@ -1,19 +1,16 @@
 # DISSeCT-imu-gui
 
-A Qt desktop interface for [DISSeCT-imu-python](https://github.com/TheSpatialBrain/DISSeCT-imu-python), the Python implementation of DISSeCT ("Decomposition of Inertial Sequences by Segmentation and Clustering in Tandem", [Fayat et al., PLoS Biol 2025](https://doi.org/10.1371/journal.pbio.3003431)): run the pipeline on a recording, browse its segments, and explore their clusters, without writing code.
+A Qt desktop interface for [DISSeCT-imu-python](https://github.com/TheSpatialBrain/DISSeCT-imu-python), the Python implementation of DISSeCT ("Decomposition of Inertial Sequences by Segmentation and Clustering in Tandem", [Fayat et al., PLoS Biol 2025](https://doi.org/10.1371/journal.pbio.3003431)): run the pipeline on a batch of recordings, browse their segments, and explore their clusters, without writing code.
 
 The interface only calls the functions of the `dissect` package, at a released version (currently 0.3.0): it computes exactly what the notebooks of DISSeCT-imu-python compute.
 
-## Status
+## The panels
 
-The interface is built in stages:
-
-| Stage | Panel | Status |
-|---|---|---|
-| 1 | Main window, project, installation | done |
-| 2 | **Pipeline**: a folder of recordings (or the example data), checked, segmented with one model, features, clusters, results saved | done |
-| 3 | **Segments**: the table of the segments, filtered; the signals, tilt, features and 3D pose of the selected one; examples of a cluster | done |
-| 4 | **Clusters**: the table of the clusters; the UMAP map (click a point to see its segment), the profile of a cluster, the time of each recording in each cluster, the transitions between clusters | done |
+| Panel | What it does |
+|---|---|
+| **Pipeline** | a folder of recordings (or the example data), checked, segmented with one model, features, clusters, results saved |
+| **Segments** | the table of the segments, filtered; the signals, tilt, features and 3D pose of the selected one; examples of a cluster |
+| **Clusters** | the table of the clusters; the UMAP map (click a point to see its segment), the profile of a cluster, the time of each recording in each cluster, the transitions between clusters |
 
 ## Installation
 
@@ -101,6 +98,8 @@ The clusters of the last run of the Pipeline panel (outliers as cluster -1). On 
 git pull
 uv sync
 ```
+
+**Versions.** Each release has a version number and a tag (`v0.1.0`, ...); [`CHANGELOG.md`](CHANGELOG.md) lists what changed, and *Help > About* gives the versions of the interface and of `dissect`. To use a given version, download it instead of the latest code: `git clone --depth 1 --branch v0.1.0 https://github.com/TheSpatialBrain/DISSeCT-imu-gui`, then `uv sync`. In an existing folder, `git fetch --tags` then `git checkout v0.1.0` (and `uv sync`) switch to it; `git checkout main` comes back to the latest code.
 
 ## Tests
 
