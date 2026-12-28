@@ -4,13 +4,14 @@ import pandas as pd
 from scipy.spatial.transform import Rotation as R
 
 
-def recording(seconds=40, sr=300, seed=0, quaternions=True, start=0.0):
+def recording(seconds=40, sr=300, seed=0, quaternions=True, start=0.0, tilt=0.0):
     """A head that alternates between still and moving periods (2 s each).
 
     Columns: time (s), ax, ay, az (g), gx, gy, gz (degrees/s), ax_G, ay_G,
     az_G (g) and, with `quaternions`, qx, qy, qz, qw: the attitude obtained
     by integrating the angular velocity, the gravitational acceleration being
-    the vertical in the frame of the head.
+    the vertical in the frame of the head. The head starts tilted by `tilt`
+    degrees about its x and y axes.
     """
     rng = np.random.default_rng(seed)
     n = int(seconds * sr)
@@ -18,7 +19,7 @@ def recording(seconds=40, sr=300, seed=0, quaternions=True, start=0.0):
     moving = (np.floor(t / 2) % 2 == 1)[:, None]
     gyr = rng.normal(0, 2, (n, 3)) + moving * 60 * np.sin(2 * np.pi * np.array([1.5, 3, 5]) * t[:, None])
     steps = R.from_rotvec(np.radians(gyr) / sr)
-    attitude = [R.identity()]
+    attitude = [R.from_euler("xy", [tilt, tilt], degrees=True)]
     for step in steps[:-1]:
         attitude.append(attitude[-1] * step)
     attitude = R.concatenate(attitude)

@@ -105,3 +105,53 @@ def test_check_recordings(tmp_path):
     assert table.loc["sub/good2", "quaternions"] and not table.loc["good", "quaternions"]
     assert table.loc["good", "sr"] == pytest.approx(300) and table.loc["good", "samples"] == 1200
     assert rec.common_rate(table) == pytest.approx(300)
+
+
+@pytest.mark.parametrize("names", [["qw", "qx", "qy", "qz"], ["QW", "q_x", "q-y", "Q.z"],
+                                   ["quat_w", "quat_x", "quat_y", "quat_z"],
+                                   ["Quaternion_W", "quaternion-x", "quaternionY", "quaternion_z"]])
+def test_quaternion_names(names):
+    found = rec.match_columns(names)
+    assert [found[q] for q in ["qw", "qx", "qy", "qz"]] == names
+
+
+def test_numbered_quaternions_are_not_accepted():
+    assert rec.match_columns(["q0", "q1", "q2", "q3", "w"]) == {}
+
+
+def test_incomplete_quaternions():
+    table = recording(seconds=1).rename(columns={"qw": "q_scalar"})
+    with pytest.raises(rec.RecordingError, match="incomplete quaternions: qw missing"):
+        rec.standardize(table)
+
+
+def test_quaternions_must_agree_with_gravity():
+    imu = rec.standardize(recording(seconds=4, tilt=60))
+    assert rec.check_quaternions(imu) < 1e-6
+    wrong = imu.copy()
+    wrong[["qx", "qy", "qz"]] *= -1  # the inverse rotation: Earth into head
+    with pytest.raises(rec.RecordingError, match="disagree with the gravitational"):
+        rec.check_quaternions(wrong)
+    scalar_first = imu.copy()  # (w, x, y, z) written under the names (x, y, z, w)
+    scalar_first[["qx", "qy", "qz", "qw"]] = imu[["qw", "qx", "qy", "qz"]].to_numpy()
+    with pytest.raises(rec.RecordingError, match="disagree"):
+        rec.check_quaternions(scalar_first)
+    scaled = imu.copy()
+    scaled[["qx", "qy", "qz", "qw"]] *= 1.01
+    with pytest.raises(rec.RecordingError, match="not unit quaternions"):
+        rec.check_quaternions(scaled)
+
+
+def test_bad_quaternions_reject_the_file(tmp_path):
+    good = recording(seconds=4, tilt=60)
+    nan = good.copy()
+    nan.loc[3, "qx"] = np.nan
+    flipped = good.copy()
+    flipped[["qx", "qy", "qz"]] *= -1
+    partial = good.drop(columns="qz")
+    paths = [write(t, tmp_path / f"{name}.csv") for name, t in
+             {"good": good, "nan": nan, "flipped": flipped, "partial": partial}.items()]
+    table = rec.check_recordings(paths, tmp_path).set_index("recording")
+    assert table.ok.to_dict() == {"good": True, "nan": False, "flipped": False, "partial": False}
+    assert "qx" in table.problem.nan and "disagree" in table.problem.flipped
+    assert "incomplete quaternions: qz missing" in table.problem.partial
