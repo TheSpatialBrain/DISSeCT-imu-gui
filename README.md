@@ -14,7 +14,7 @@ The interface only calls the functions of the `dissect` package, at a released v
 
 ## Download
 
-Each [release](https://github.com/TheSpatialBrain/DISSeCT-imu-gui/releases) has executables, ready to run, under *Assets*: nothing else to install (about 330 MB to download).
+Each [release](https://github.com/TheSpatialBrain/DISSeCT-imu-gui/releases) has executables, ready to run, under *Assets*: nothing else to install (210 to 330 MB to download).
 
 | System | File | To start it |
 | --- | --- | --- |

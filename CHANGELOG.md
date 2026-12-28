@@ -4,7 +4,8 @@ Versions follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
-- Executables for Windows, macOS (Apple silicon and Intel) and Linux, built with PyInstaller (`packaging/`) by a GitHub Actions workflow and attached to each release.
+- Executables for Windows, macOS (Apple silicon and Intel) and Linux, built with PyInstaller (`packaging/`) by a GitHub Actions workflow, each checked with `--self-test`, and attached to each release.
+- On Intel Macs, Numba 0.62 (with NumPy 2.3): later versions are not published for them.
 - `dissect-gui --version` and `dissect-gui --self-test` (the pipeline on two synthetic recordings, in 2 processes, with the clusters, the UMAP map and the window offscreen).
 
 ## 0.1.0 (2026-12-28)
