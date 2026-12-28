@@ -50,8 +50,9 @@ def test_folder_is_searched_and_checked(qtbot, window, folder):
     assert p.recordings.recording.tolist() == ["day2/mouse2", "mouse1", "no_time"]
     assert p.recordings.ok.tolist() == [True, True, False]
     assert "missing columns: time" in p.recordings.problem.iloc[2]
-    assert panel.table.rowCount() == 3 and panel.table.item(2, 5).text().startswith("missing")
+    assert panel.table.rowCount() == 3 and panel.table.item(2, panel.table.columnCount() - 1).text().startswith("missing")
     assert "3 files, 2 accepted" in panel.recordings_label.text()
+    assert "give the sampling rate" in p.recordings.problem.iloc[2]
     assert "Rejected no_time" in panel.log_view.toPlainText()
     assert panel.run_button.isEnabled()
     # Not all the recordings have quaternions: no heading features
@@ -170,3 +171,43 @@ def test_callbacks_run_in_the_thread_of_the_window(qtbot):
     qtbot.waitUntil(lambda: "done" in seen, timeout=10_000)
     assert seen["done"] is parent.thread() and seen["log"] is parent.thread()
     thread.wait(5000)
+
+
+def test_files_without_time_lost_samples_and_a_long_gap(qtbot, window, tmp_path):
+    """Files laid out as those of the EBRAINS dataset: a counter with lost
+    samples, the quaternions, no time and no gravitational acceleration."""
+    import numpy as np
+
+    for seed, lost in ((0, [100, 101, 2000]), (1, list(range(3000, 3100)))):
+        table = recording(20, seed=seed, tilt=30)
+        table.drop(columns=["time", "ax_G", "ay_G", "az_G"]).assign(
+            counter=np.arange(len(table)) + 5000).drop(index=lost).to_csv(
+            tmp_path / f"rat{seed}.csv", index=False)
+    panel = window.panels[0]
+    open_and_wait(qtbot, panel, tmp_path)
+    assert not window.project.recordings.ok.any()  # no time and no sampling rate given
+    panel.no_time.setChecked(True)
+    panel.sr.setValue(300)
+    open_and_wait(qtbot, panel, tmp_path)
+    p = window.project
+    assert p.recordings.recording.tolist() == ["rat0", "rat1-part1", "rat1-part2"]
+    assert p.recordings.ok.all() and p.recordings.filled.tolist() == [3, 0, 0]
+    assert p.recordings.time_from.eq("counter").all()
+    assert "1 split at long gaps" in panel.recordings_label.text()
+    assert "3 missing samples filled" in panel.recordings_label.text()
+    assert p.read_options == {"sr": 300.0, "max_fill": 5, "split": True}
+    panel.chunk.setValue(3000)
+    panel.time_frequency.setChecked(False)
+    panel.no_clusters.setChecked(True)
+    run_and_wait(qtbot, panel)
+    seg = p.segments
+    assert {"row_start", "row_end", "counter_start", "counter_end"} <= set(seg.columns)
+    two = seg[seg.recording == "rat1-part2"]
+    assert two.row_start.iloc[0] == 3000 and two.counter_start.iloc[0] == 5000 + 3100
+    assert p.features.shape[1] == 198
+    assert len(p.recording("rat1-part2")) == 2900
+    # without splitting, the file with the long gap is rejected
+    panel.split.setChecked(False)
+    open_and_wait(qtbot, panel, tmp_path)
+    assert p.recordings.ok.tolist() == [True, False]
+    assert "at most 5 filled" in p.recordings.problem.iloc[1]

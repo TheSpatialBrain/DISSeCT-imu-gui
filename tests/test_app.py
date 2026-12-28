@@ -8,8 +8,9 @@ from dissect_gui.project import Project
 
 def recordings(ok=(True, True, False)):
     return pd.DataFrame({"recording": [f"r{i}" for i in range(len(ok))], "path": "",
-                         "ok": list(ok), "samples": 18000, "duration_s": 60.0, "sr": 300.0,
-                         "quaternions": False, "problem": ""})
+                         "part": 1, "ok": list(ok), "samples": 18000, "duration_s": 60.0,
+                         "sr": 300.0, "time_from": "time", "filled": 0, "quaternions": False,
+                         "gravity_from_quaternions": False, "problem": ""})
 
 
 def segments(n=4):
