@@ -2,6 +2,9 @@
 import time
 from pathlib import Path
 
+from dissect import batch
+from dissect import clustering as cl
+from dissect import recordings as rec
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -29,7 +32,6 @@ from PySide6.QtWidgets import (
 )
 
 from dissect_gui import data, pipeline, worker
-from dissect_gui import recordings as rec
 
 MB = 1024 * 1024
 FILE_TYPE_LABELS = {
@@ -39,13 +41,15 @@ FILE_TYPE_LABELS = {
     "pickle": "Pickle (.pkl, .pickle)",
 }
 COLUMNS_HELP = (
-    "Each file: one row per sample, with a time column in seconds (time, t or timestamp), "
-    "the acceleration ax, ay, az (g), the angular velocity gx, gy, gz or wx, wy, wz "
-    "(degrees/s) and the gravitational acceleration aGx, aGy, aGz or ax_G... (g); "
-    "quaternions qw, qx, qy, qz optional (head frame into Earth frame, z up, qw the scalar). "
-    "Upper or lower case, with or without _ or -. "
-    "The attitude must be estimated beforehand."
+    "Each file: one row per sample, with a time column in seconds (time, t or timestamp; "
+    "otherwise give the sampling rate: the time then comes from a counter column, or the row "
+    "number), the acceleration ax, ay, az (g), the angular velocity gx, gy, gz or wx, wy, wz "
+    "(degrees/s), and the gravitational acceleration aGx, aGy, aGz or ax_G... (g) or the "
+    "quaternions qw, qx, qy, qz (head frame into Earth frame, z up, qw the scalar). Upper or "
+    "lower case, with or without _ or -. The attitude must be estimated beforehand."
 )
+TABLE_COLUMNS = ["Recording", "Samples", "Minutes", "Hz", "Time from", "Filled", "Quaternions",
+                 "Problem"]
 
 
 class PipelinePanel(QWidget):
@@ -74,12 +78,12 @@ class PipelinePanel(QWidget):
         scroll.setWidget(controls)
         scroll.setWidgetResizable(True)
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Recording", "Samples", "Minutes", "Hz",
-                                              "Quaternions", "Problem"])
+        self.table = QTableWidget(0, len(TABLE_COLUMNS))
+        self.table.setHorizontalHeaderLabels(TABLE_COLUMNS)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(len(TABLE_COLUMNS) - 1,
+                                                           QHeaderView.ResizeMode.Stretch)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 1)
@@ -133,8 +137,29 @@ class PipelinePanel(QWidget):
         self.recordings_label.setWordWrap(True)
         help_label = QLabel(f"<small>{COLUMNS_HELP}</small>")
         help_label.setWordWrap(True)
+        self.no_time = QCheckBox("Files without a time column, sampled at")
+        self.no_time.setToolTip("The time is then built from a sample counter (counter, count, "
+                                "sample_index...), which shows the samples lost, or from the row "
+                                "number. Files with a time column use it.")
+        self.sr = QDoubleSpinBox(decimals=2, minimum=1, maximum=100000, value=300.0, suffix=" Hz")
+        self.sr.setEnabled(False)
+        self.no_time.toggled.connect(self.sr.setEnabled)
+        sr_row = QHBoxLayout()
+        sr_row.addWidget(self.no_time)
+        sr_row.addWidget(self.sr)
+        sr_row.addStretch()
+        self.max_fill = QSpinBox(minimum=0, maximum=10000, value=rec.MAX_FILL, suffix=" samples")
+        self.max_fill.setToolTip("Missing samples are interpolated (linearly, the quaternions "
+                                 "along the shortest rotation), up to this many in a row.")
+        self.split = QCheckBox("Split a recording at a longer gap (otherwise reject it)")
+        self.split.setChecked(True)
+        self.split.setToolTip("Each part (<recording>-part1, -part2...) is checked and segmented "
+                              "on its own: nothing is invented across the gap.")
         form = QFormLayout(box)
         form.addRow("Files", self.file_type)
+        form.addRow(sr_row)
+        form.addRow("Fill gaps of up to", self.max_fill)
+        form.addRow(self.split)
         form.addRow(buttons)
         form.addRow(self.recordings_label)
         form.addRow(help_label)
@@ -245,20 +270,28 @@ class PipelinePanel(QWidget):
                 cells = [row.recording, f"{row.samples:,}",
                          "" if row.duration_s != row.duration_s else f"{row.duration_s / 60:.1f}",
                          "" if row.sr != row.sr else f"{row.sr:.4g}",
+                         row.time_from, f"{row.filled:,}" if row.filled else "",
                          "yes" if row.quaternions else "no", row.problem]
                 for j, text in enumerate(cells):
                     item = QTableWidgetItem(text)
                     if not row.ok:
                         item.setForeground(red)
-                    if j == 5:
+                    if j == len(cells) - 1:
                         item.setToolTip(text)
                     self.table.setItem(i, j, item)
             self.table.resizeColumnsToContents()
             ok = self.project.accepted()
-            text = f"<b>{self.project.folder}</b>: {len(table)} files, {len(ok)} accepted"
+            files = table.path.nunique()
+            split = table.loc[table.part > 1, "path"].nunique()
+            text = (f"<b>{self.project.folder}</b>: {files} files"
+                    + (f" ({split} split at long gaps, {len(table)} recordings)" if split else "")
+                    + f", {len(ok)} accepted")
             if len(ok):
                 text += (f", {ok.duration_s.sum() / 60:.1f} min at {self.project.sr:g} Hz"
-                         f"; quaternions in {int(ok.quaternions.sum())} of {len(ok)}.")
+                         f"; quaternions in {int(ok.quaternions.sum())} of {len(ok)}")
+                filled = int(ok.filled.sum())
+                text += (f"; {filled:,} missing samples filled "
+                         f"({filled / ok.samples.sum():.2%})." if filled else ".")
             else:
                 text += "."
             if len(ok) < len(table):
@@ -282,7 +315,8 @@ class PipelinePanel(QWidget):
                 if not self.article_models else 0)
         self.download_label.setText(f"<i>Downloads the article's features once "
                                     f"({size / MB:.0f} MB).</i>" if size else "")
-        for widget in (self.folder_button, self.example_button, self.file_type):
+        for widget in (self.folder_button, self.example_button, self.file_type, self.no_time,
+                       self.max_fill, self.split):
             widget.setEnabled(not running)
         self.run_button.setEnabled(not running and ready)
         self.stop_button.setEnabled(running)
@@ -336,6 +370,7 @@ class PipelinePanel(QWidget):
             self.file_type.setCurrentIndex(self.file_type.findData(file_type))
         file_type = self.file_type.currentData()
         min_samples = 3 * self.min_size.value()
+        options = self.read_options()
 
         def job(w):
             w.busy()
@@ -343,9 +378,15 @@ class PipelinePanel(QWidget):
             paths = rec.find_files(folder, file_type)
             w.say(f"{len(paths)} files found; checking them...")
             return rec.check_recordings(paths, folder, min_samples=min_samples,
-                                        progress=lambda i, n: (w.progress.emit(i, n), w.check()))
+                                        progress=lambda i, n: (w.progress.emit(i, n), w.check()),
+                                        **options)
 
-        self._start(job, lambda table: self._checked(table, folder, file_type))
+        self._start(job, lambda table: self._checked(table, folder, file_type, options))
+
+    def read_options(self):
+        """How to read the recordings: sr (files without a time column), max_fill, split."""
+        return {"sr": self.sr.value() if self.no_time.isChecked() else None,
+                "max_fill": self.max_fill.value(), "split": self.split.isChecked()}
 
     def open_example(self):
         def job(w):
@@ -357,11 +398,14 @@ class PipelinePanel(QWidget):
 
         self._start(job, lambda folder: self.open_folder(folder, "parquet"))
 
-    def _checked(self, table, folder, file_type):
+    def _checked(self, table, folder, file_type, options):
         self.last_settings = None
-        self.project.set_recordings(table, folder=str(folder), file_type=file_type)
+        self.project.set_recordings(table, folder=str(folder), file_type=file_type,
+                                    read_options=options)
         bad = table[~table.ok]
-        self.log(f"{len(table) - len(bad)} of {len(table)} files accepted.")
+        self.log(f"{len(table) - len(bad)} of {len(table)} recordings accepted.")
+        for name in table.loc[table.part > 1, "recording"].str.replace(r"-part\d+$", "", regex=True).unique():
+            self.log(f"  {name}: split at a long gap.")
         for row in bad.itertuples():
             self.log(f"  Rejected {row.recording}: {row.problem}")
 
@@ -377,6 +421,7 @@ class PipelinePanel(QWidget):
             "file_type": self.project.file_type,
             "recordings": ok.recording.tolist(),
             "sr": self.project.sr,
+            "read_options": dict(self.project.read_options),
             "segmentation": {"pen": self.pen.value(), "min_size": self.min_size.value(),
                              "n_points_chunk": self.chunk.value()},
             "n_jobs": self.n_jobs.value(),
@@ -400,20 +445,27 @@ class PipelinePanel(QWidget):
             return
         ok = self.project.accepted()
         paths, names, sizes = ok.path.tolist(), ok.recording.tolist(), ok.samples.tolist()
+        parts = ok.part.tolist()
+        options = s["read_options"]
         models = dict(self.article_models)
         sr = s["sr"]
 
         def job(w):
+            def progress(done, total):
+                w.check()  # Stop: raises Cancelled, which ends the pool
+                w.progress.emit(done, total or 0)
+
             result = {"settings": s}
             w.say(f"Shared segmentation model over {len(paths)} recordings...")
-            model = pipeline.fit_shared_model(paths, progress=w.progress.emit, check=w.check)
+            model = batch.fit_shared_model(paths, progress=progress, read_options=options,
+                                           parts=parts)
             s["model"] = model
             w.say(f"Kernel bandwidth (gamma): {model['gamma']:.6g}.")
             w.say("Detecting the change points...")
-            chpts = pipeline.segment_all(paths, model, n_jobs=s["n_jobs"], sizes=sizes,
-                                         report=w.progress.emit, check=w.check,
-                                         **s["segmentation"])
-            segments = pipeline.segments_table(names, chpts, sr)
+            chpts, positions = batch.segment_recordings(
+                paths, model, n_jobs=s["n_jobs"], sizes=sizes, progress=progress,
+                read_options=options, parts=parts, return_positions=True, **s["segmentation"])
+            segments = batch.segments_table(names, chpts, sr, positions)
             result.update(segments=segments, model=model)
             kept = int((~segments.edge).sum())
             w.say(f"{len(segments)} segments, {kept} kept ({len(segments) - kept} at the "
@@ -421,10 +473,9 @@ class PipelinePanel(QWidget):
             if not any_features:
                 return result
             w.say("Computing the features...")
-            features = pipeline.features_all(paths, chpts, names, sr, s["kinematic"],
-                                             s["time_frequency"], s["quaternions"],
-                                             n_jobs=s["n_jobs"], report=w.progress.emit,
-                                             check=w.check)
+            features = batch.compute_features_recordings(
+                paths, chpts, names, sr, s["kinematic"], s["time_frequency"], s["quaternions"],
+                n_jobs=s["n_jobs"], progress=progress, read_options=options, parts=parts)
             if features is None:
                 w.say("No segment to describe.")
                 return result
@@ -437,7 +488,7 @@ class PipelinePanel(QWidget):
                     w.busy()
                     w.say("Loading the clustering of the article"
                           + (f" (downloading {size / MB:.0f} MB)..." if size else "..."))
-                    models[key] = pipeline.ArticleModel.load(features.columns, w.bytes)
+                    models[key] = pipeline.article_model(features.columns, w.bytes)
                     result["article_model"] = (key, models[key])
                 model_a = models[key]
                 if len(model_a.columns) < 240:
@@ -445,7 +496,7 @@ class PipelinePanel(QWidget):
                           "also computed here.")
                 w.busy()
                 w.say("Assigning the segments to the clusters of the article...")
-                summary, Z = pipeline.assign_to_article(features, model_a)
+                summary, Z = cl.assign_to_article(features, model_a)
             elif s["clusters"] == "new":
                 w.busy()
                 w.say(f"Fitting a mixture of {s['n_clusters']} Gaussians...")
