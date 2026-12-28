@@ -2,7 +2,7 @@
 
 A Qt desktop interface for [DISSeCT-imu-python](https://github.com/TheSpatialBrain/DISSeCT-imu-python), the Python implementation of DISSeCT ("Decomposition of Inertial Sequences by Segmentation and Clustering in Tandem", [Fayat et al., PLoS Biol 2025](https://doi.org/10.1371/journal.pbio.3003431)): run the pipeline on a recording, browse its segments, and explore their clusters, without writing code.
 
-The interface only calls the functions of the `dissect` package, at a released version (currently 0.2.0): it computes exactly what the notebooks of DISSeCT-imu-python compute.
+The interface only calls the functions of the `dissect` package, at a released version (currently 0.3.0): it computes exactly what the notebooks of DISSeCT-imu-python compute.
 
 ## Status
 

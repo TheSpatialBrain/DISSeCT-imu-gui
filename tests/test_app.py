@@ -34,7 +34,7 @@ def test_about_shows_the_versions(qtbot):
     qtbot.addWidget(window)
     v = versions()
     assert set(v) == {"dissect-gui", "dissect", "PySide6", "Qt"}
-    assert v["dissect"].startswith("0.2")
+    assert v["dissect"].startswith("0.3")
     assert f"dissect {v['dissect']}" in window.about_text()
 
 

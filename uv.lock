@@ -217,8 +217,8 @@ wheels = [
 
 [[package]]
 name = "dissect"
-version = "0.2.0"
-source = { git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python?rev=23160ecbf89481141a967dcf99824cf09e62344d#23160ecbf89481141a967dcf99824cf09e62344d" }
+version = "0.3.0"
+source = { git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python?tag=v0.3.0#f9954a3bf684b2b432bc8db59ef3be43e8f0b4b6" }
 dependencies = [
     { name = "distinctipy" },
     { name = "imu-analysis-python" },
@@ -256,7 +256,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dissect", git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python?rev=23160ecbf89481141a967dcf99824cf09e62344d" },
+    { name = "dissect", git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python?tag=v0.3.0" },
     { name = "pyqtgraph", specifier = ">=0.13.7" },
     { name = "pyside6", specifier = ">=6.6" },
 ]
