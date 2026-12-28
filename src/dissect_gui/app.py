@@ -39,6 +39,11 @@ class MainWindow(QMainWindow):
         for panel in self.panels:
             self.tabs.addTab(panel, panel.title)
         self.setCentralWidget(self.tabs)
+        segments, clusters = self.panels[1], self.panels[2]
+        clusters.segment_chosen.connect(lambda wid: (self.tabs.setCurrentWidget(segments),
+                                                     segments.select(wid)))
+        clusters.cluster_chosen.connect(lambda c, ex: (self.tabs.setCurrentWidget(segments),
+                                                       segments.show_cluster(c, ex)))
 
         file_menu = self.menuBar().addMenu("&File")
         quit_action = QAction("&Quit", self)
