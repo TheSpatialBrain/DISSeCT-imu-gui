@@ -1,0 +1,48 @@
+[project]
+name = "dissect-gui"
+version = "0.1.0"
+description = "Qt desktop interface for DISSeCT (Decomposition of Inertial Sequences by Segmentation and Clustering in Tandem)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+maintainers = [{ name = "Guillaume Dugué", email = "guillaume.dugue@cnrs.fr" }]
+requires-python = ">=3.11"
+dependencies = [
+    "dissect",            # the pipeline: DISSeCT-imu-python (see tool.uv.sources)
+    "PySide6>=6.6",       # Qt for Python (LGPL)
+    "pyqtgraph>=0.13.7",  # fast plots of long recordings
+]
+
+[project.scripts]
+dissect-gui = "dissect_gui.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-qt>=4.4", "ruff>=0.6"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.uv.sources]
+# The pipeline, at a released version of DISSeCT-imu-python
+dissect = { git = "https://github.com/TheSpatialBrain/DISSeCT-imu-python", tag = "v0.2.0" }
+# IMU-analysis, at the commit that DISSeCT-imu-python pins: uv reads the sources
+# of this project only, not those of its dependencies, so it is repeated here
+imu-analysis-python = { git = "https://github.com/TheSpatialBrain/IMU-analysis", subdirectory = "analysis/python", rev = "96a48fb975a23c8ec13750f1ecbb6fafdfb58dca" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dissect_gui"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
